@@ -34,6 +34,22 @@ zme_launchd_app_dir() {
   echo "/Library/Application Support/zapret-macos-easy/app"
 }
 
+zme_launchd_wait_loaded() {
+  # $1 - label, $2 - attempts, $3 - delay seconds
+  local label="$1"
+  local attempts="${2:-5}"
+  local delay="${3:-1}"
+  local i=1
+  while [ "$i" -le "$attempts" ]; do
+    if launchctl print "system/$label" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep "$delay"
+    i=$((i + 1))
+  done
+  return 1
+}
+
 zme_launchd_install_app_copy() {
   # Copies the wrapper into a TCC-safe location for LaunchDaemons.
   # Root (launchd) may be blocked from reading/executing from user Documents/Desktop.
@@ -208,17 +224,30 @@ zme_launchd_install() {
 
   # (Re)load the daemon.
   if have_cmd launchctl; then
+    local label
+    label="$(zme_launchd_label)"
+    local bootstrap_out bootstrap_rc
+    bootstrap_out=""
+    bootstrap_rc=0
+
     launchctl bootout system "$plist" 2>/dev/null || true
     if have_cmd plutil; then
       plutil -lint "$plist" >/dev/null
     fi
-    launchctl bootstrap system "$plist" 2>/dev/null || true
-    launchctl enable "system/$(zme_launchd_label)" 2>/dev/null || true
-    launchctl kickstart -k "system/$(zme_launchd_label)" 2>/dev/null || true
+    bootstrap_out="$(launchctl bootstrap system "$plist" 2>&1)" || bootstrap_rc=$?
+    launchctl enable "system/$label" 2>/dev/null || true
+    launchctl kickstart -k "system/$label" 2>/dev/null || true
 
     # Verify it's actually loaded.
-    if ! launchctl print "system/$(zme_launchd_label)" >/dev/null 2>&1; then
-      echo "ERROR: launchd service failed to load (label: $(zme_launchd_label))" >&2
+    if ! zme_launchd_wait_loaded "$label" 5 1; then
+      echo "ERROR: launchd service failed to load (label: $label)" >&2
+      if [ "$bootstrap_rc" -ne 0 ]; then
+        echo "launchctl bootstrap exit code: $bootstrap_rc" >&2
+        if [ -n "$bootstrap_out" ]; then
+          echo "launchctl bootstrap output:" >&2
+          printf '%s\n' "$bootstrap_out" >&2
+        fi
+      fi
       echo "Hint: check logs: log show --last 2m --predicate 'process == \"launchd\"' --info" >&2
       return 1
     fi
