@@ -14,6 +14,12 @@
     <key>RunAtLoad</key>
     <true/>
 
+    <key>KeepAlive</key>
+    <true/>
+
+    <key>ThrottleInterval</key>
+    <integer>30</integer>
+
     <key>StandardOutPath</key>
     <string>/var/log/zapret-macos-easy.out.log</string>
     <key>StandardErrorPath</key>
@@ -22,7 +28,7 @@
     <key>EnvironmentVariables</key>
     <dict>
       <key>REPO_DIR</key>
-      <string>/Users/dsemak/Documents/zapret-macos-easy</string>
+      <string>/Library/Application Support/zapret-macos-easy/app</string>
     </dict>
   </dict>
 </plist>
