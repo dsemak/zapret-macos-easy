@@ -4,16 +4,21 @@
 # Keep them stable, fast, and representative.
 
 youtube https://www.youtube.com/
-youtube https://www.youtube.com/generate_204
-youtube https://i.ytimg.com/generate_204
+youtube https://youtu.be/
+youtube https://i.ytimg.com/
+youtube https://redirector.googlevideo.com/
 
 discord https://discord.com/app
 discord https://cdn.discordapp.com/
+discord https://discord.com/
+discord https://gateway.discord.gg/
+discord https://updates.discord.com/
 
 # Standard tests.
-standard https://www.youtube.com/generate_204
-standard https://discord.com/app
-standard https://example.com/
+standard https://www.youtube.com/
+standard https://discord.com/
+standard https://www.google.com/
+standard https://www.cloudflare.com/
 
 # DPI checkers (generic connectivity / TLS / DPI reachability).
 dpi https://www.cloudflare.com/cdn-cgi/trace
@@ -21,6 +26,7 @@ dpi https://1.1.1.1/
 dpi https://www.amazon.com/
 
 # Generic "is HTTPS alive" checks.
-all https://example.com/
+all https://www.google.com/
+all https://www.cloudflare.com/
 
 

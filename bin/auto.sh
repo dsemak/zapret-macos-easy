@@ -62,9 +62,36 @@ zme_strategy_ids_for_purpose() {
       zme_strategy_ids_all | awk '/^generic/ {print}'
       ;;
     all|*)
-      zme_strategy_ids_all
+      # In "both/generic" mode, try service-specific presets first.
+      zme_strategy_ids_all | awk '!/^generic/'
+      zme_strategy_ids_all | awk '/^generic/'
       ;;
   esac | awk 'NF' | awk '!seen[$0]++'
+}
+
+zme_auto_test_rounds() {
+  # Number of consecutive successful rounds required per strategy.
+  # Default 2 reduces false positives from transient network jitter.
+  echo "${ZME_AUTO_TEST_ROUNDS:-2}"
+}
+
+zme_auto_run_group_rounds() {
+  # $1 - test group (youtube|discord|all|...)
+  local g="$1"
+  local rounds
+  rounds="$(zme_auto_test_rounds)"
+  case "$rounds" in
+    ''|*[!0-9]*) die "invalid ZME_AUTO_TEST_ROUNDS: $rounds (expected positive integer)" ;;
+    0) die "invalid ZME_AUTO_TEST_ROUNDS: 0 (expected positive integer)" ;;
+  esac
+
+  local i=1
+  while [ "$i" -le "$rounds" ]; do
+    echo "    tests[$g] round $i/$rounds" >&2
+    zme_run_tests "$g" >&2 || return 1
+    i=$((i + 1))
+  done
+  return 0
 }
 
 zme_auto_find_strategy() {
@@ -73,11 +100,12 @@ zme_auto_find_strategy() {
   local purpose="$1"
   local quic="${2:-0}"
 
-  local test_group="$purpose"
-  [ "$purpose" = "all" ] && test_group="all"
-
   echo >&2
-  echo "Auto strategy search (purpose: $purpose, tests: $test_group)" >&2
+  if [ "$purpose" = "all" ]; then
+    echo "Auto strategy search (purpose: $purpose, tests: youtube+discord+all, rounds=$(zme_auto_test_rounds))" >&2
+  else
+    echo "Auto strategy search (purpose: $purpose, tests: $purpose, rounds=$(zme_auto_test_rounds))" >&2
+  fi
   echo >&2
 
   local tmp
@@ -106,7 +134,17 @@ zme_auto_find_strategy() {
     # Give tpws a moment to start.
     sleep 2
 
-    if zme_run_tests "$test_group" >&2; then
+    if [ "$purpose" = "all" ]; then
+      # "Both / generic" must validate both key services, not only generic HTTPS.
+      if zme_auto_run_group_rounds youtube && zme_auto_run_group_rounds discord && zme_auto_run_group_rounds all; then
+        echo >&2
+        echo "SUCCESS: strategy '$id' passed tests." >&2
+        rm -f "$tmp" 2>/dev/null || true
+        trap - INT TERM EXIT
+        ZME_AUTO_WINNER="$id"
+        return 0
+      fi
+    elif zme_auto_run_group_rounds "$purpose"; then
       echo >&2
       echo "SUCCESS: strategy '$id' passed tests." >&2
       rm -f "$tmp" 2>/dev/null || true
