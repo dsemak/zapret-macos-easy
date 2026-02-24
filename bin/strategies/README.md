@@ -46,7 +46,7 @@ The following placeholders are replaced with real paths when applying a strategy
 
 Auto mode chooses which strategies to try first by filename prefix:
 
-- for YouTube: `youtube*.json` first, then `generic*.json`
+- for YouTube: `youtube_tlsrec`, then `youtube_sniext`, then other `youtube*.json`, then `generic*.json`
 - for Discord: `discord*.json` first, then `generic*.json`
 - for generic: all strategies
 

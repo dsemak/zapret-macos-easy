@@ -52,7 +52,9 @@ zme_strategy_ids_for_purpose() {
   local purpose="$1"
   case "$purpose" in
     youtube)
-      zme_strategy_ids_all | awk '/^youtube/ {print}'
+      zme_strategy_ids_all | awk '$0=="youtube_tlsrec" {print}'
+      zme_strategy_ids_all | awk '$0=="youtube_sniext" {print}'
+      zme_strategy_ids_all | awk '/^youtube/ && $0!="youtube_tlsrec" && $0!="youtube_sniext" {print}'
       zme_strategy_ids_all | awk '/^generic/ {print}'
       ;;
     discord)

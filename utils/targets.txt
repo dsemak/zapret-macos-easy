@@ -3,6 +3,7 @@
 # The auto mode uses these targets to decide whether a strategy works.
 # Keep them stable, fast, and representative.
 
+youtube https://www.youtube.com/
 youtube https://www.youtube.com/generate_204
 youtube https://i.ytimg.com/generate_204
 
