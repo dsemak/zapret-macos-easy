@@ -1,9 +1,0 @@
-{
-  "name": "Generic (minimal, for debugging)",
-  "tpws_opt": [
-    "--filter-tcp=80 --filter-l7=http --hostlist={{LIST_GENERAL}} --hostlist-exclude={{LIST_EXCLUDE}} --methodeol --new",
-    "--filter-tcp=443 --filter-l7=tls --hostlist={{LIST_GENERAL}} --hostlist-exclude={{LIST_EXCLUDE}} --split-pos=1,midsld --new"
-  ]
-}
-
-

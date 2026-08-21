@@ -1,0 +1,2 @@
+# User domains for DPI bypass (one per line). Subdomains are included automatically.
+# domain.example.abc

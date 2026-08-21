@@ -1,0 +1,2 @@
+# Domains to never tamper (one per line).
+# domain.example.abc

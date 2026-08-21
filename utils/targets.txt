@@ -1,32 +1,31 @@
-# group url
+# targets.txt — list for utils/tests.sh
 #
-# The auto mode uses these targets to decide whether a strategy works.
-# Keep them stable, fast, and representative.
+# Name = "https://host..."  → HTTP(S)
+# Name = "PING:1.2.3.4"     → ping
 
-youtube https://www.youtube.com/
-youtube https://youtu.be/
-youtube https://i.ytimg.com/
-youtube https://redirector.googlevideo.com/
+### Discord
+DiscordMain = "https://discord.com"
+DiscordGateway = "https://gateway.discord.gg"
+DiscordCDN = "https://cdn.discordapp.com"
+DiscordUpdates = "https://updates.discord.com"
 
-discord https://discord.com/app
-discord https://cdn.discordapp.com/
-discord https://discord.com/
-discord https://gateway.discord.gg/
-discord https://updates.discord.com/
+### YouTube
+YouTubeWeb = "https://www.youtube.com"
+YouTubeShort = "https://youtu.be"
+YouTubeImage = "https://i.ytimg.com"
+YouTubeVideoRedirect = "https://redirector.googlevideo.com"
 
-# Standard tests.
-standard https://www.youtube.com/
-standard https://discord.com/
-standard https://www.google.com/
-standard https://www.cloudflare.com/
+### Google
+GoogleMain = "https://www.google.com"
+GoogleGstatic = "https://www.gstatic.com"
 
-# DPI checkers (generic connectivity / TLS / DPI reachability).
-dpi https://www.cloudflare.com/cdn-cgi/trace
-dpi https://1.1.1.1/
-dpi https://www.amazon.com/
+### Cloudflare
+CloudflareWeb = "https://www.cloudflare.com"
+CloudflareCDN = "https://cdnjs.cloudflare.com"
 
-# Generic "is HTTPS alive" checks.
-all https://www.google.com/
-all https://www.cloudflare.com/
-
-
+### Public DNS (PING-only)
+CloudflareDNS1111 = "PING:1.1.1.1"
+CloudflareDNS1001 = "PING:1.0.0.1"
+GoogleDNS8888 = "PING:8.8.8.8"
+GoogleDNS8844 = "PING:8.8.4.4"
+Quad9DNS9999 = "PING:9.9.9.9"

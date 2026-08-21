@@ -1,0 +1,713 @@
+# Shared library for zapret-macos-easy. Source from zsh entry scripts after setting ZAPRET_ROOT.
+emulate -L zsh
+setopt errexit pipefail
+
+if [[ -z "${ZAPRET_ROOT:-}" ]]; then
+  print -u2 "ZAPRET_ROOT is not set"
+  return 1
+fi
+
+ZAPRET_ROOT="${ZAPRET_ROOT:A}"
+UTILS_DIR="$ZAPRET_ROOT/utils"
+LISTS_DIR="$ZAPRET_ROOT/lists"
+BIN_DIR="$ZAPRET_ROOT/bin"
+SRC_DIR="$ZAPRET_ROOT/src/zapret"
+CONFIG_FILE="$ZAPRET_ROOT/config.conf"
+STRATEGIES_FILE="$UTILS_DIR/strategies.conf"
+VERSION_FILE="$ZAPRET_ROOT/VERSION"
+
+DATA_DIR="${HOME}/Library/Application Support/zapret-macos-easy"
+STATE_FILE="$DATA_DIR/state.conf"
+PAC_FILE="$DATA_DIR/zapret.pac"
+PAC_PID_FILE="$DATA_DIR/pac-server.pid"
+PAC_HTTP_PORT=9877
+PID_FILE="$DATA_DIR/tpws.pid"
+LOG_FILE="$DATA_DIR/tpws.log"
+IP_CACHE="$DATA_DIR/quic-ips.txt"
+LAUNCH_AGENT="$HOME/Library/LaunchAgents/com.zapret-macos-easy.service.plist"
+LAUNCH_LABEL="com.zapret-macos-easy.service"
+HOSTS_MARK_BEGIN="# >>> zapret-macos-easy"
+HOSTS_MARK_END="# <<< zapret-macos-easy"
+PF_ANCHOR="zapret-macos-easy"
+
+FLOWSEAL_RAW="https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/refs/heads/main"
+ZAPRET_GIT="https://github.com/bol-van/zapret.git"
+
+autoload -Uz colors && colors
+
+info()  { print -r -- "${fg[green]}[+]${reset_color} $*"; }
+warn()  { print -r -- "${fg[yellow]}[!]${reset_color} $*"; }
+err()   { print -r -- "${fg[red]}[x]${reset_color} $*" >&2; }
+title() { print -r -- "${fg[cyan]}$*${reset_color}"; }
+
+source "$UTILS_DIR/i18n.sh"
+
+ensure_dirs() {
+  mkdir -p "$BIN_DIR" "$DATA_DIR" "$LISTS_DIR" "$ZAPRET_ROOT/src"
+}
+
+load_defaults() {
+  SOCKS_PORT=9876
+  PAC_HTTP_PORT=9877
+  PROXY_MODE=pac
+  BLOCK_QUIC=1
+  AUTO_UPDATE=1
+  CURRENT_STRATEGY="general"
+  IPSET_MODE=none
+  MAXCONN=4096
+  LANGUAGE=""
+}
+
+load_file_kv() {
+  local file="$1"
+  [[ -f "$file" ]] || return 0
+  local line key val
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ "$line" == \#* || -z "${line// /}" ]] && continue
+    key="${line%%=*}"
+    val="${line#*=}"
+    key="${key// /}"
+    case "$key" in
+      SOCKS_PORT|PAC_HTTP_PORT|PROXY_MODE|BLOCK_QUIC|AUTO_UPDATE|CURRENT_STRATEGY|IPSET_MODE|MAXCONN|LANGUAGE)
+        typeset -g "$key=$val"
+        ;;
+    esac
+  done < "$file"
+}
+
+load_config() {
+  load_defaults
+  load_file_kv "$CONFIG_FILE"
+  load_file_kv "$STATE_FILE"
+  [[ -n "${LANGUAGE:-}" ]] && normalize_language
+  [[ -f "$VERSION_FILE" ]] && LOCAL_VERSION="$(<"$VERSION_FILE")" || LOCAL_VERSION="0.0.0"
+  LOCAL_VERSION="${LOCAL_VERSION%%$'\n'}"
+}
+
+save_state() {
+  ensure_dirs
+  cat > "$STATE_FILE" <<EOF
+CURRENT_STRATEGY=$CURRENT_STRATEGY
+PROXY_MODE=$PROXY_MODE
+BLOCK_QUIC=$BLOCK_QUIC
+AUTO_UPDATE=$AUTO_UPDATE
+IPSET_MODE=$IPSET_MODE
+SOCKS_PORT=$SOCKS_PORT
+LANGUAGE=${LANGUAGE:-}
+EOF
+}
+
+ensure_user_lists() {
+  [[ -f "$LISTS_DIR/list-general-user.txt" ]] || cat > "$LISTS_DIR/list-general-user.txt" <<'EOF'
+# User domains for DPI bypass (one per line). Subdomains are included automatically.
+# domain.example.abc
+EOF
+  [[ -f "$LISTS_DIR/list-exclude-user.txt" ]] || cat > "$LISTS_DIR/list-exclude-user.txt" <<'EOF'
+# Domains to never tamper (one per line).
+# domain.example.abc
+EOF
+  [[ -f "$LISTS_DIR/ipset-exclude-user.txt" ]] || print -r -- "203.0.113.113/32" > "$LISTS_DIR/ipset-exclude-user.txt"
+  [[ -f "$LISTS_DIR/ipset-all.txt" ]] || print -r -- "203.0.113.113/32" > "$LISTS_DIR/ipset-all.txt"
+}
+
+need_sudo() {
+  if [[ $EUID -eq 0 ]]; then
+    return 0
+  fi
+  if sudo -n true 2>/dev/null; then
+    return 0
+  fi
+  print -r -- "$(_ need_admin)"
+  sudo -v
+}
+
+have_cmd() { command -v "$1" >/dev/null 2>&1; }
+
+macos_version() {
+  sw_vers -productVersion
+}
+
+network_services() {
+  networksetup -listallnetworkservices 2>/dev/null | awk 'NR>1 && $0 !~ /^\*/ {print}'
+}
+
+# --- strategies ---
+
+strategy_line() {
+  local name="$1"
+  awk -F'|' -v n="$name" '$1==n {print; exit}' "$STRATEGIES_FILE"
+}
+
+strategy_flags() {
+  local flags
+  flags="$(awk -F'|' -v n="$1" '$1==n {print $2; exit}' "$STRATEGIES_FILE")"
+  [[ -n "$flags" ]] || return 1
+  printf '%s\n' "$flags"
+}
+
+strategy_desc() {
+  local field=3
+  [[ "${LANGUAGE:-en}" == "ru" ]] && field=4
+  awk -F'|' -v n="$1" -v f="$field" '
+    $1==n {
+      if (f==4 && NF>=4 && $4!="") print $4
+      else print $3
+      exit
+    }
+  ' "$STRATEGIES_FILE"
+}
+
+list_strategy_names() {
+  awk -F'|' '/^[^#]/ && NF>=3 {print $1}' "$STRATEGIES_FILE"
+}
+
+# --- build ---
+
+ensure_xcode() {
+  if xcode-select -p >/dev/null 2>&1; then
+    return 0
+  fi
+  warn "$(_ xcode_missing)"
+  xcode-select --install 2>/dev/null || true
+  err "$(_ xcode_retry)"
+  return 1
+}
+
+build_tpws() {
+  ensure_dirs
+  ensure_xcode
+  have_cmd git || { err "$(_ need_git)"; return 1; }
+  have_cmd make || { err "$(_ need_make)"; return 1; }
+
+  if [[ ! -d "$SRC_DIR/.git" ]]; then
+    info "$(_ cloning_zapret)"
+    rm -rf "$SRC_DIR"
+    git clone --depth 1 "$ZAPRET_GIT" "$SRC_DIR"
+  else
+    info "$(_ updating_zapret)"
+    git -C "$SRC_DIR" fetch --depth 1 origin master
+    git -C "$SRC_DIR" reset --hard origin/master
+  fi
+
+  info "$(_ building_tpws)"
+  make -C "$SRC_DIR" mac
+
+  local built=""
+  if [[ -x "$SRC_DIR/binaries/my/tpws" ]]; then
+    built="$SRC_DIR/binaries/my/tpws"
+  elif [[ -x "$SRC_DIR/tpws/tpws" ]]; then
+    built="$SRC_DIR/tpws/tpws"
+  else
+    err "$(_ tpws_build_fail)"
+    return 1
+  fi
+  cp -f "$built" "$BIN_DIR/tpws"
+  chmod +x "$BIN_DIR/tpws"
+  info "tpws: $("$BIN_DIR/tpws" --version 2>/dev/null | head -n 1 || echo "$BIN_DIR/tpws")"
+}
+
+ensure_tpws() {
+  ensure_dirs
+  if [[ -x "$BIN_DIR/tpws" ]]; then
+    return 0
+  fi
+  info "$(_ tpws_missing_build)"
+  build_tpws
+}
+
+# --- process ---
+
+tpws_pid() {
+  if [[ -f "$PID_FILE" ]]; then
+    local pid
+    pid="$(<"$PID_FILE")"
+    pid="${pid//$'\n'/}"
+    if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+      print -r -- "$pid"
+      return 0
+    fi
+  fi
+  pgrep -f "$BIN_DIR/tpws" 2>/dev/null | head -n 1
+}
+
+is_running() {
+  local pid
+  pid="$(tpws_pid || true)"
+  [[ -n "$pid" ]]
+}
+
+stop_pac_server() {
+  local pid
+  if [[ -f "$PAC_PID_FILE" ]]; then
+    pid="$(<"$PAC_PID_FILE")"
+    pid="${pid//$'\n'/}"
+    if [[ -n "$pid" ]]; then
+      kill "$pid" 2>/dev/null || true
+      kill -9 "$pid" 2>/dev/null || true
+    fi
+    rm -f "$PAC_PID_FILE"
+  fi
+  pkill -f "$UTILS_DIR/pac-server.py" 2>/dev/null || true
+}
+
+start_pac_server() {
+  stop_pac_server
+  generate_pac
+  # &! = background + disown (otherwise pac dies with the shell)
+  nohup python3 "$UTILS_DIR/pac-server.py" --pac "$PAC_FILE" --port "$PAC_HTTP_PORT" \
+    >/dev/null 2>&1 &!
+  print -r -- $! > "$PAC_PID_FILE"
+  sleep 0.3
+  if ! lsof -nP -iTCP:"$PAC_HTTP_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+    warn "$(_ pac_server_fail "$PAC_HTTP_PORT")"
+  else
+    info "PAC: http://127.0.0.1:${PAC_HTTP_PORT}/zapret.pac"
+  fi
+}
+
+stop_tpws() {
+  local pid
+  pid="$(tpws_pid || true)"
+  if [[ -n "$pid" ]]; then
+    info "$(_ stopping_tpws "$pid")"
+    kill "$pid" 2>/dev/null || true
+    local i
+    for i in {1..30}; do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 0.1
+    done
+    kill -9 "$pid" 2>/dev/null || true
+  fi
+  pkill -9 -f "$BIN_DIR/tpws" 2>/dev/null || true
+  pkill -9 -f '/zapret-macos-easy/bin/tpws' 2>/dev/null || true
+  rm -f "$PID_FILE"
+  local i
+  for i in {1..30}; do
+    if ! lsof -nP -iTCP:"$SOCKS_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.1
+  done
+}
+
+start_tpws() {
+  local strategy="${1:-$CURRENT_STRATEGY}"
+  ensure_user_lists
+  ensure_tpws
+  stop_tpws
+
+  local flags
+  flags="$(strategy_flags "$strategy")" || return 1
+  CURRENT_STRATEGY="$strategy"
+  save_state
+
+  mkdir -p "$DATA_DIR"
+  : > "$LOG_FILE"
+
+  info "$(_ strategy_label "$strategy")"
+  info "$(_ tpws_flags "$flags")"
+  info "$(_ socks_listen "$SOCKS_PORT")"
+
+  local -a argv
+  argv=(
+    "$BIN_DIR/tpws"
+    --daemon
+    --bind-addr=127.0.0.1
+    --port="$SOCKS_PORT"
+    --socks
+    --maxconn="$MAXCONN"
+    --pidfile="$PID_FILE"
+    --filter-tcp=80,443,2053,2083,2087,2096,8443
+    --hostlist="$LISTS_DIR/list-google.txt"
+    --hostlist="$LISTS_DIR/list-general.txt"
+    --hostlist="$LISTS_DIR/list-general-user.txt"
+    --hostlist-exclude="$LISTS_DIR/list-exclude.txt"
+    --hostlist-exclude="$LISTS_DIR/list-exclude-user.txt"
+    --ipset-exclude="$LISTS_DIR/ipset-exclude.txt"
+    --ipset-exclude="$LISTS_DIR/ipset-exclude-user.txt"
+  )
+  case "$IPSET_MODE" in
+    loaded) argv+=(--ipset="$LISTS_DIR/ipset-all.txt") ;;
+    any)    argv+=(--ipset-ip=0.0.0.0/0,::/0) ;;
+  esac
+  argv+=(${=flags})
+
+  if ! "${argv[@]}" >>"$LOG_FILE" 2>&1; then
+    err "$(_ tpws_start_fail "$LOG_FILE")"
+    tail -n 30 "$LOG_FILE" || true
+    return 1
+  fi
+
+  sleep 0.3
+  if ! is_running; then
+    err "$(_ tpws_not_started "$LOG_FILE")"
+    tail -n 30 "$LOG_FILE" || true
+    return 1
+  fi
+  info "$(_ tpws_started "$(tpws_pid)")"
+}
+
+# --- PAC / proxy ---
+
+collect_domains() {
+  local f domain
+  for f in "$LISTS_DIR/list-google.txt" "$LISTS_DIR/list-general.txt" "$LISTS_DIR/list-general-user.txt"; do
+    [[ -f "$f" ]] || continue
+    while IFS= read -r domain || [[ -n "$domain" ]]; do
+      domain="${domain%%#*}"
+      domain="${domain// /}"
+      [[ -z "$domain" ]] && continue
+      print -r -- "$domain"
+    done < "$f"
+  done | awk 'NF && !seen[$0]++'
+}
+
+collect_exclude_domains() {
+  local f domain
+  for f in "$LISTS_DIR/list-exclude.txt" "$LISTS_DIR/list-exclude-user.txt"; do
+    [[ -f "$f" ]] || continue
+    while IFS= read -r domain || [[ -n "$domain" ]]; do
+      domain="${domain%%#*}"
+      domain="${domain// /}"
+      [[ -z "$domain" ]] && continue
+      print -r -- "$domain"
+    done < "$f"
+  done | awk 'NF && !seen[$0]++'
+}
+
+js_string_array() {
+  awk 'BEGIN{printf "["} {gsub(/\\/,"\\\\"); gsub(/"/,"\\\""); printf "%s\"%s\"", (NR>1?", ":""), $0} END{printf "]"}'
+}
+
+generate_pac() {
+  ensure_dirs
+  local include exclude
+  include="$(collect_domains | js_string_array)"
+  exclude="$(collect_exclude_domains | js_string_array)"
+  cat > "$PAC_FILE" <<EOF
+function hostMatches(host, domain) {
+  host = host.toLowerCase();
+  domain = domain.toLowerCase();
+  if (host === domain) return true;
+  if (host.length > domain.length && host.substring(host.length - domain.length - 1) === "." + domain) return true;
+  return false;
+}
+function FindProxyForURL(url, host) {
+  var socks = "SOCKS5 127.0.0.1:${SOCKS_PORT}; SOCKS 127.0.0.1:${SOCKS_PORT}; DIRECT";
+  var exclude = ${exclude};
+  var include = ${include};
+  var i;
+  for (i = 0; i < exclude.length; i++) {
+    if (hostMatches(host, exclude[i])) return "DIRECT";
+  }
+  for (i = 0; i < include.length; i++) {
+    if (hostMatches(host, include[i])) return socks;
+  }
+  return "DIRECT";
+}
+EOF
+}
+
+clear_proxy_on_service() {
+  local svc="$1"
+  networksetup -setautoproxystate "$svc" off >/dev/null 2>&1 || true
+  networksetup -setsocksfirewallproxystate "$svc" off >/dev/null 2>&1 || true
+}
+
+apply_proxy() {
+  local mode="${1:-$PROXY_MODE}"
+  local svc
+  need_sudo
+  generate_pac
+  case "$mode" in
+    pac) start_pac_server ;;
+    *)   stop_pac_server ;;
+  esac
+  while IFS= read -r svc; do
+    [[ -z "$svc" ]] && continue
+    clear_proxy_on_service "$svc"
+    case "$mode" in
+      pac)
+        # Chrome ignores file:// PAC — serve over localhost HTTP
+        local pac_url="http://127.0.0.1:${PAC_HTTP_PORT}/zapret.pac"
+        sudo networksetup -setautoproxyurl "$svc" "$pac_url" >/dev/null 2>&1 || \
+          networksetup -setautoproxyurl "$svc" "$pac_url" >/dev/null 2>&1 || true
+        sudo networksetup -setautoproxystate "$svc" on >/dev/null 2>&1 || \
+          networksetup -setautoproxystate "$svc" on >/dev/null 2>&1 || true
+        ;;
+      socks)
+        sudo networksetup -setsocksfirewallproxy "$svc" 127.0.0.1 "$SOCKS_PORT" >/dev/null 2>&1 || \
+          networksetup -setsocksfirewallproxy "$svc" 127.0.0.1 "$SOCKS_PORT" >/dev/null 2>&1 || true
+        sudo networksetup -setsocksfirewallproxystate "$svc" on >/dev/null 2>&1 || \
+          networksetup -setsocksfirewallproxystate "$svc" on >/dev/null 2>&1 || true
+        ;;
+      off)
+        ;;
+    esac
+  done < <(network_services)
+  PROXY_MODE="$mode"
+  save_state
+  case "$mode" in
+    pac)   info "$(_ proxy_pac "$PAC_HTTP_PORT" "$SOCKS_PORT")" ;;
+    socks) warn "$(_ proxy_socks "$SOCKS_PORT")" ;;
+    off)   info "$(_ proxy_off "$SOCKS_PORT")" ;;
+  esac
+}
+
+# --- QUIC via PF ---
+
+resolve_quic_ips() {
+  python3 - "$LISTS_DIR/list-google.txt" "$LISTS_DIR/list-general.txt" "$IP_CACHE" <<'PY'
+import socket, sys, os
+paths, out = sys.argv[1:-1], sys.argv[-1]
+wanted_suffixes = (
+    "youtube.com", "googlevideo.com", "ytimg.com", "ggpht.com",
+    "youtu.be", "discord.com", "discordapp.com", "discord.gg",
+    "discord.media", "discordapp.net",
+)
+hosts=set()
+for path in paths:
+    if not os.path.isfile(path):
+        continue
+    with open(path, encoding="utf-8", errors="ignore") as f:
+        for line in f:
+            h=line.split("#",1)[0].strip().lower()
+            if not h:
+                continue
+            if any(h==s or h.endswith("."+s) for s in wanted_suffixes):
+                hosts.add(h)
+ips=set()
+for h in sorted(hosts):
+    try:
+        for fam, _, _, _, sa in socket.getaddrinfo(h, 443, type=socket.SOCK_DGRAM):
+            ip=sa[0]
+            if ip:
+                ips.add(ip)
+    except Exception:
+        pass
+os.makedirs(os.path.dirname(out), exist_ok=True)
+with open(out, "w", encoding="utf-8") as f:
+    for ip in sorted(ips):
+        f.write(ip+"\n")
+print(len(ips))
+PY
+}
+
+quic_disable() {
+  sudo pfctl -a "$PF_ANCHOR" -F all >/dev/null 2>&1 || true
+}
+
+quic_enable() {
+  [[ "$BLOCK_QUIC" = "1" ]] || return 0
+  need_sudo
+  info "$(_ quic_resolving)"
+  local n
+  n="$(resolve_quic_ips)"
+  if [[ ! -s "$IP_CACHE" ]]; then
+    warn "$(_ quic_resolve_fail)"
+    return 0
+  fi
+  info "$(_ quic_addrs "$n")"
+  local ipfile="/tmp/zapret-macos-easy-quic.txt"
+  cp "$IP_CACHE" "$ipfile"
+  local rules
+  rules="$(mktemp)"
+  cat > "$rules" <<EOF
+table <zapret_quic> persist file "$ipfile"
+block drop out quick proto udp to <zapret_quic> port 443
+EOF
+  sudo pfctl -e >/dev/null 2>&1 || true
+  if ! sudo pfctl -a "$PF_ANCHOR" -f "$rules" >/dev/null 2>&1; then
+    warn "$(_ pf_load_fail)"
+  else
+    info "$(_ pf_quic_ok)"
+  fi
+  rm -f "$rules"
+}
+
+# --- hosts ---
+
+update_hosts() {
+  need_sudo
+  local tmp
+  tmp="$(mktemp)"
+  info "$(_ hosts_downloading)"
+  if ! curl -fsSL "$FLOWSEAL_RAW/.service/hosts" -o "$tmp"; then
+    err "$(_ hosts_download_fail)"
+    rm -f "$tmp"
+    return 1
+  fi
+  local out
+  out="$(mktemp)"
+  python3 - "$tmp" "$out" "$HOSTS_MARK_BEGIN" "$HOSTS_MARK_END" <<'PY'
+import pathlib, sys
+src, dst = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+begin, end = sys.argv[3], sys.argv[4]
+block = src.read_text(encoding="utf-8", errors="ignore").strip()
+text = pathlib.Path("/etc/hosts").read_text(encoding="utf-8", errors="ignore")
+chunk = f"{begin}\n{block}\n{end}\n"
+if begin in text and end in text:
+    pre, rest = text.split(begin, 1)
+    _, post = rest.split(end, 1)
+    text = pre.rstrip() + "\n\n" + chunk + post.lstrip("\n")
+else:
+    text = text.rstrip() + "\n\n" + chunk
+if not text.endswith("\n"):
+    text += "\n"
+dst.write_text(text, encoding="utf-8")
+PY
+  sudo cp "$out" /etc/hosts
+  rm -f "$tmp" "$out"
+  dscacheutil -flushcache >/dev/null 2>&1 || true
+  sudo killall -HUP mDNSResponder >/dev/null 2>&1 || true
+  info "$(_ hosts_updated)"
+}
+
+update_ipset() {
+  info "$(_ ipset_downloading)"
+  if curl -fsSL "$FLOWSEAL_RAW/.service/ipset-service.txt" -o "$LISTS_DIR/ipset-all.txt"; then
+    info "$(_ ipset_updated)"
+  else
+    err "$(_ ipset_download_fail)"
+    return 1
+  fi
+}
+
+update_hostlists() {
+  info "$(_ hostlists_updating)"
+  curl -fsSL "$FLOWSEAL_RAW/lists/list-general.txt" -o "$LISTS_DIR/list-general.txt"
+  curl -fsSL "$FLOWSEAL_RAW/lists/list-google.txt" -o "$LISTS_DIR/list-google.txt"
+  curl -fsSL "$FLOWSEAL_RAW/lists/list-exclude.txt" -o "$LISTS_DIR/list-exclude.txt"
+  curl -fsSL "$FLOWSEAL_RAW/lists/ipset-exclude.txt" -o "$LISTS_DIR/ipset-exclude.txt"
+  info "$(_ hostlists_updated)"
+}
+
+# --- launchd ---
+
+write_launch_agent() {
+  ensure_dirs
+  mkdir -p "$HOME/Library/LaunchAgents"
+  cat > "$LAUNCH_AGENT" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>${LAUNCH_LABEL}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/zsh</string>
+    <string>${UTILS_DIR}/tpws-launch.sh</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>WorkingDirectory</key>
+  <string>${ZAPRET_ROOT}</string>
+  <key>StandardOutPath</key>
+  <string>${LOG_FILE}</string>
+  <key>StandardErrorPath</key>
+  <string>${LOG_FILE}</string>
+</dict>
+</plist>
+EOF
+}
+
+install_service() {
+  local strategy="${1:-$CURRENT_STRATEGY}"
+  CURRENT_STRATEGY="$strategy"
+  save_state
+  ensure_tpws
+  stop_tpws
+  write_launch_agent
+  launchctl bootout "gui/$(id -u)/$LAUNCH_LABEL" >/dev/null 2>&1 || true
+  launchctl bootstrap "gui/$(id -u)" "$LAUNCH_AGENT"
+  launchctl enable "gui/$(id -u)/$LAUNCH_LABEL" >/dev/null 2>&1 || true
+  launchctl kickstart -k "gui/$(id -u)/$LAUNCH_LABEL" >/dev/null 2>&1 || true
+  apply_proxy "$PROXY_MODE"
+  [[ "$BLOCK_QUIC" = "1" ]] && quic_enable || true
+  info "$(_ service_installed "$LAUNCH_LABEL" "$strategy")"
+}
+
+remove_service() {
+  launchctl bootout "gui/$(id -u)/$LAUNCH_LABEL" >/dev/null 2>&1 || true
+  rm -f "$LAUNCH_AGENT"
+  stop_tpws
+  stop_pac_server
+  apply_proxy off
+  quic_disable
+  info "$(_ service_removed)"
+}
+
+service_loaded() {
+  launchctl print "gui/$(id -u)/$LAUNCH_LABEL" >/dev/null 2>&1
+}
+
+# --- start/stop combo ---
+
+do_start() {
+  local strategy="${1:-$CURRENT_STRATEGY}"
+  CURRENT_STRATEGY="$strategy"
+  save_state
+  if service_loaded; then
+    info "$(_ launchagent_restart "$strategy")"
+    stop_tpws
+    launchctl kickstart -k "gui/$(id -u)/$LAUNCH_LABEL" >/dev/null 2>&1 || \
+      launchctl bootstrap "gui/$(id -u)" "$LAUNCH_AGENT"
+    sleep 0.4
+    if ! is_running; then
+      err "$(_ service_tpws_fail "$LOG_FILE")"
+      return 1
+    fi
+    info "$(_ tpws_started "$(tpws_pid)")"
+  else
+    start_tpws "$strategy"
+  fi
+  apply_proxy "$PROXY_MODE"
+  [[ "$BLOCK_QUIC" = "1" ]] && quic_enable || true
+}
+
+do_stop() {
+  if service_loaded; then
+    warn "$(_ launchagent_still)"
+  fi
+  stop_tpws
+  stop_pac_server
+  apply_proxy off
+  quic_disable
+  info "$(_ stopped)"
+}
+
+print_status() {
+  load_config
+  print
+  title "zapret-macos-easy  v$LOCAL_VERSION"
+  print "macOS:         $(macos_version) ($(uname -m))"
+  print "$(_ status_strategy "$CURRENT_STRATEGY")"
+  print "$(_ status_proxy "$PROXY_MODE")"
+  print "QUIC block:    $BLOCK_QUIC"
+  print "IPSet:         $IPSET_MODE"
+  print "$(_ status_socks "$SOCKS_PORT")"
+  if is_running; then
+    print "$(_ status_tpws_on "${fg[green]}" "${reset_color}" "$(tpws_pid)")"
+  else
+    print "$(_ status_tpws_off "${fg[red]}" "${reset_color}")"
+  fi
+  if service_loaded; then
+    print "$(_ status_agent_on)"
+  else
+    print "$(_ status_agent_off)"
+  fi
+  if [[ -x "$BIN_DIR/tpws" ]]; then
+    print "$(_ status_bin_on "$BIN_DIR/tpws")"
+  else
+    print "$(_ status_bin_off)"
+  fi
+  print
+}
+
+pause() {
+  print
+  read -r "?$(_ press_enter)"
+}

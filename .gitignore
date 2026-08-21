@@ -1,0 +1,12 @@
+.DS_Store
+
+# Built locally on first run (make mac)
+/bin/tpws
+/bin/tpws.dSYM/
+
+# Cloned from bol-van/zapret on first run
+/src/zapret/
+
+# Runtime / local overrides
+*.log
+*.pid
