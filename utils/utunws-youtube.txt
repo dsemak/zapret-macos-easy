@@ -1,0 +1,7 @@
+# Extra techniques for YouTube, tried after those from the strategies.
+# name|engine actions separated by spaces
+split|multisplit:pos=1,midsld:ip_id=zero
+split-host|multisplit:pos=1,host+2,midsld:ip_id=zero
+disorder|multidisorder:pos=1,midsld:ip_id=zero
+disorder-host|multidisorder:pos=1,host+2,midsld:ip_id=zero
+fakeddisorder|fakeddisorder:pos=midsld:tcp_ts=-600000:ip_id=zero

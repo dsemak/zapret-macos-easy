@@ -1,6 +1,7 @@
 #!/bin/sh
 # Root part of the utunws prototype. Called by utunws.sh through sudo.
-#   start ENGINE_DIR LISTS_DIR STRATEGY IPSET_MODE PF_STATE
+#   start ENGINE_DIR LISTS_DIR STRATEGY IPSET_MODE PF_STATE [YOUTUBE]
+# YOUTUBE: take the YouTube technique from another strategy or from utunws-youtube.txt
 #   stop
 # Everything root runs or reads later is first copied to $RUN, which belongs to root.
 # Nothing is installed: after a reboot no trace is left.
@@ -16,6 +17,32 @@ ENGINE_PID=
 TOKEN=
 
 fail() { echo "utunws: $*" >&2; exit 1; }
+
+# youtube_actions STRATEGIES_DIR EXTRA_FILE NAME: engine options of a YouTube technique.
+youtube_actions() {
+  if [ -f "$1/$3.conf.in" ]; then
+    awk '/^--name=Youtube$/{p=1; next} /^--new/{p=0} p && /^--(payload|lua-desync)=/' "$1/$3.conf.in"
+  else
+    awk -F'|' -v name="$3" '$1 == name {
+      print "--payload=tls_client_hello"
+      n = split($2, a, " ")
+      for (i = 1; i <= n; i++) print "--lua-desync=" a[i]
+    }' "$2"
+  fi
+}
+if [ "${1:-}" = youtube-actions ]; then
+  shift
+  youtube_actions "$@"
+  exit
+fi
+
+# replace_youtube FILE: config from stdin with the YouTube actions taken from FILE.
+replace_youtube() {
+  awk -v file="$1" '
+    /^--name=Youtube$/ { p = 1 }
+    /^--new/ { if (p) while ((getline line < file) > 0) print line; p = 0 }
+    !(p && /^--(payload|lua-desync)=/)'
+}
 
 # render TEMPLATE LUA_DIR LISTS_DIR IPSET_FILE: engine config on stdout, needs no root.
 # YouTube WS is left out: it needs incoming packets, which do not come through utun.
@@ -175,9 +202,10 @@ do_stop() {
 }
 
 do_start() {
-  [ "$#" -eq 5 ] || fail "usage: start ENGINE_DIR LISTS_DIR STRATEGY IPSET_MODE PF_STATE"
-  engine=$1 lists=$2 strategy=$3 mode=$4 state=$5
+  [ "$#" -eq 5 ] || [ "$#" -eq 6 ] || fail "usage: start ENGINE_DIR LISTS_DIR STRATEGY IPSET_MODE PF_STATE [YOUTUBE]"
+  engine=$1 lists=$2 strategy=$3 mode=$4 state=$5 youtube=${6:-}
   case "$strategy" in *[!a-z0-9-]*|'') fail "bad strategy name" ;; esac
+  case "$youtube" in *[!a-z0-9-]*) fail "bad YouTube technique name" ;; esac
   case "$state" in keep|no) ;; *) fail "bad pf state" ;; esac
   template="$engine/strategies/$strategy.conf.in"
   [ -f "$template" ] || fail "no such strategy: $strategy"
@@ -197,7 +225,13 @@ do_start() {
   chown -R root:wheel "$RUN"
   chmod -R u=rwX,go=rX "$RUN"
   render "$template" "$RUN/lua" "$RUN/lists" "$ipset" > "$RUN/engine.conf" || fail "could not write the config"
-  echo "$strategy $mode $state" > "$RUN/info"
+  if [ -n "$youtube" ]; then
+    youtube_actions "$engine/strategies" "$(dirname "$0")/utunws-youtube.txt" "$youtube" > "$RUN/youtube.conf"
+    [ -s "$RUN/youtube.conf" ] || { rm -rf "$RUN"; fail "no such YouTube technique: $youtube"; }
+    mv "$RUN/engine.conf" "$RUN/engine.base"
+    replace_youtube "$RUN/youtube.conf" < "$RUN/engine.base" > "$RUN/engine.conf"
+  fi
+  echo "$strategy $mode $state${youtube:+ youtube=$youtube}" > "$RUN/info"
 
   nohup sh "$RUN/root.sh" supervise "$state" </dev/null >"$RUN/log" 2>&1 &
   pid=$!

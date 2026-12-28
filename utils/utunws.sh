@@ -17,6 +17,7 @@ UTUNWS_SRC="$ZAPRET_ROOT/src/utunws"
 UTUNWS_DIR="$BIN_DIR/utunws"
 UTUNWS_RUN="/var/run/zapret-macos-easy-utunws"
 UTUNWS_IF="utun77"
+YOUTUBE_FILE="$DATA_DIR/utunws-youtube"  # technique found by "youtube"
 
 root_part() { sudo /bin/sh "$UTILS_DIR/utunws-root.sh" "$@"; }
 
@@ -85,6 +86,7 @@ proxy_is_on() {
 
 start() {
   local strategy="${1:-general}" mode="${2:-$IPSET_MODE}" state
+  local youtube="${3-$(cat "$YOUTUBE_FILE" 2>/dev/null)}"
   ensure_built
   if [[ ! -f "$UTUNWS_DIR/strategies/$strategy.conf.in" ]]; then
     err "$(_ utunws_unknown "$strategy")"
@@ -94,7 +96,7 @@ start() {
   ensure_user_lists
   need_sudo
   for state in keep no; do
-    root_part start "$UTUNWS_DIR" "$LISTS_DIR" "$strategy" "$mode" "$state" || return 1
+    root_part start "$UTUNWS_DIR" "$LISTS_DIR" "$strategy" "$mode" "$state" "$youtube" || return 1
     if check_intercept; then
       info "$(_ utunws_started "$strategy" "$mode")"
       ! proxy_is_on || warn "$(_ utunws_proxy_on)"
@@ -104,6 +106,64 @@ start() {
   root_part stop
   err "$(_ utunws_no_traffic)"
   return 1
+}
+
+# Techniques of all strategies without repeats, then the extra ones.
+youtube_names() {
+  local name actions
+  local -A seen
+  for name in $(list) $(awk -F'|' '!/^#/ && NF == 2 {print $1}' "$UTILS_DIR/utunws-youtube.txt"); do
+    actions="$(/bin/sh "$UTILS_DIR/utunws-root.sh" youtube-actions "$UTUNWS_DIR/strategies" "$UTILS_DIR/utunws-youtube.txt" "$name")"
+    [[ -n "$actions" && -z "${seen[$actions]:-}" ]] || continue
+    seen[$actions]=1
+    print -r -- "$name"
+  done
+}
+
+# YouTube over TCP with a browser-sized TLS hello. Prints how many of 4 checks passed.
+check_youtube() {
+  local url work
+  work="$(mktemp -d)"
+  for url in https://www.youtube.com/ https://redirector.googlevideo.com/; do
+    { ! "$UTUNWS_DIR/net-probe" page "$url" 2>/dev/null || : > "$work/1.${#url}" } &
+    { ! "$UTUNWS_DIR/net-probe" page "$url" 2>/dev/null || : > "$work/2.${#url}" } &
+  done
+  wait
+  local -a passed=("$work"/*(N))
+  rm -rf "$work"
+  print -r -- "${#passed}"
+}
+
+# Look for a YouTube technique, everything else stays with the given strategy.
+# Stops at the first one that passes twice in a row.
+youtube() {
+  local strategy="${1:-general}" mode="${2:-$IPSET_MODE}" name ok best="" best_ok=0
+  ensure_built
+  start "$strategy" "$mode" ""
+  title "$(_ utunws_yt_title)"
+  for name in $(youtube_names); do
+    if ! root_part start "$UTUNWS_DIR" "$LISTS_DIR" "$strategy" "$mode" "$(awk '{print $3}' "$UTUNWS_RUN/info")" "$name"; then
+      continue
+    fi
+    ok="$(check_youtube)"
+    printf '  %s/4  %s\n' "$ok" "$name"
+    if (( ok > best_ok )); then
+      best="$name"
+      best_ok="$ok"
+    fi
+    if (( ok == 4 )) && (( $(check_youtube) == 4 )); then
+      best="$name"
+      break
+    fi
+  done
+  if [[ -z "$best" ]]; then
+    start "$strategy" "$mode" ""
+    err "$(_ utunws_yt_none)"
+    return 1
+  fi
+  [[ "$name" == "$best" ]] || start "$strategy" "$mode" "$best"
+  print -r -- "$best" > "$YOUTUBE_FILE"
+  info "$(_ utunws_yt_found "$best" "$best_ok")"
 }
 
 stop() {
@@ -124,7 +184,8 @@ state() {
 case "${1:-}" in
   build) build ;;
   list) ensure_built; list ;;
-  start) start "${2:-}" "${3:-}" ;;
+  start) start "${@:2}" ;;
+  youtube) youtube "${2:-}" "${3:-}" ;;
   stop) stop ;;
   status) state ;;
   *) print "$(_ utunws_usage "$0")"; exit 1 ;;
