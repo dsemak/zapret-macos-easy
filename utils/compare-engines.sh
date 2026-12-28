@@ -14,6 +14,8 @@ ensure_tpws
 UTUNWS="$UTILS_DIR/utunws.sh"
 NET_PROBE="$BIN_DIR/utunws/net-probe"
 QUIC_HOSTS=(www.youtube.com i.ytimg.com redirector.googlevideo.com www.google.com discord.com www.cloudflare.com)
+# Browsers send a TLS hello of two packets, curl a short one, and engines may handle only the latter
+PAGES=(https://discord.com/app https://www.youtube.com/ https://www.cloudflare.com/ https://i.ytimg.com/)
 STUN_HOST=(stun.l.google.com 19302)  # the port is inside the range the strategies handle
 
 names=(general general-alt general-alt2 general-alt11 general-fake-tls-auto general-simple-fake)
@@ -35,10 +37,19 @@ finish() {
 trap finish EXIT
 trap 'exit 130' INT TERM
 
-probe_udp() {
-  local host
+# A running utunws would be measured as "no bypass"
+"$UTUNWS" stop >/dev/null
+
+probe_net() {
+  local host page i
   local -a pids
-  rm -f "$WORK"/udp.*(N)
+  rm -f "$WORK"/udp.*(N) "$WORK"/page.*(N)
+  for page in "${PAGES[@]}"; do
+    for i in {1..$TRIES}; do
+      { ! "$NET_PROBE" page "$page" 2>/dev/null || : > "$WORK/page.${#pids}" } &
+      pids+=($!)
+    done
+  done
   for host in "${QUIC_HOSTS[@]}"; do
     { ! "$NET_PROBE" quic "$host" 2>/dev/null || : > "$WORK/udp.quic.$host" } &
     pids+=($!)
@@ -48,36 +59,38 @@ probe_udp() {
   wait "${pids[@]}" || true
 }
 
-# Sets $quic (hosts that answered) and $stun (+ or -).
-read_udp() {
-  local -a answered=("$WORK"/udp.quic.*(N))
+# Sets $quic (hosts that answered), $pages (loaded) and $stun (+ or -).
+read_net() {
+  local -a answered=("$WORK"/udp.quic.*(N)) loaded=("$WORK"/page.*(N))
+  pages="${#loaded}"
   quic="${#answered}"
   [[ -e "$WORK/udp.stun" ]] && stun="+" || stun="-"
 }
 
-# TCP and UDP checks do not depend on each other, so they run together.
+# The checks do not depend on each other, so they run together.
 probe_all() {
-  probe_udp > /dev/null &
-  local udp_pid=$!
+  probe_net > /dev/null &
+  local net_pid=$!
   probe_targets "$WORK" -4 --noproxy '*'
-  wait "$udp_pid" || true
-  read_udp
+  wait "$net_pid" || true
+  read_net
 }
 
 row() {
-  print -r -- "  ${(r:36:)1} ${(l:5:)2}  ${(l:5:)3}  ${(l:4:)4}  $5"
+  print -r -- "  ${(r:36:)1} ${(l:5:)2}  ${(l:7:)3}  ${(l:5:)4}  ${(l:4:)5}  $6"
 }
 
 print
 title "$(_ cmp_title)"
 print "$(_ cmp_note)"
 print
-row "" "TCP" "QUIC" "STUN" ""
+pages_total=$(( ${#PAGES} * TRIES ))
+row "" "TCP" "BROWSER" "QUIC" "STUN" ""
 
 # -4 everywhere: utunws takes only IPv4
 probe_all
-row "$(_ find_direct)" "$passed/$total" "$quic/${#QUIC_HOSTS}" "$stun" "$failed"
-direct_score=$(( passed * 100 + quic ))
+row "$(_ find_direct)" "$passed/$total" "$pages/$pages_total" "$quic/${#QUIC_HOSTS}" "$stun" "$failed"
+direct_score=$(( (passed + pages) * 100 + quic ))
 
 # tpws takes no UDP, so it has no QUIC and STUN results of its own
 tpws_names=(general)
@@ -86,7 +99,7 @@ for name in "${tpws_names[@]}"; do
   start_test_tpws "$name" || continue
   probe_targets "$WORK" --noproxy '' --socks5-hostname "127.0.0.1:$TEST_PORT"
   stop_test_tpws
-  row "tpws: $name" "$passed/$total" "" "" "$failed"
+  row "tpws: $name" "$passed/$total" "" "" "" "$failed"
 done
 dpi_direct="$("$UTILS_DIR/test-dpi.sh" count || true)"
 
@@ -96,12 +109,12 @@ for name in "${names[@]}"; do
   started=1
   # "any": tpws is tested without lists, so take every address here as well
   if ! "$UTUNWS" start "$name" any >/dev/null 2>"$WORK/err"; then
-    row "utunws: $name" "" "" "" "$(tail -n 1 "$WORK/err")"
+    row "utunws: $name" "" "" "" "" "$(tail -n 1 "$WORK/err")"
     continue
   fi
   probe_all
-  row "utunws: $name" "$passed/$total" "$quic/${#QUIC_HOSTS}" "$stun" "$failed"
-  score=$(( passed * 100 + quic ))
+  row "utunws: $name" "$passed/$total" "$pages/$pages_total" "$quic/${#QUIC_HOSTS}" "$stun" "$failed"
+  score=$(( (passed + pages) * 100 + quic ))
   if (( score > best_score )); then
     best="$name"
     best_score="$score"

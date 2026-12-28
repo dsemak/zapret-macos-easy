@@ -1,4 +1,5 @@
-// UDP checks that the system curl cannot do.
+// Checks that the system curl cannot do.
+//   net-probe page URL         full page over TCP with a browser-sized TLS hello (two packets)
 //   net-probe quic HOST        QUIC handshake (h3) over IPv4, no fallback to TCP
 //   net-probe stun HOST PORT   STUN request, the same kind of packet Discord voice starts with
 // Exit code 0 when the server answered.
@@ -16,9 +17,23 @@ func ipv4(_ parameters: NWParameters) -> NWParameters {
 
 let args = CommandLine.arguments
 guard args.count >= 3 else {
-  FileHandle.standardError.write(Data("usage: net-probe quic HOST | stun HOST PORT\n".utf8))
+  FileHandle.standardError.write(Data("usage: net-probe page URL | quic HOST | stun HOST PORT\n".utf8))
   exit(2)
 }
+if args[1] == "page" {
+  guard let url = URL(string: args[2]) else { exit(2) }
+  let config = URLSessionConfiguration.ephemeral
+  config.connectionProxyDictionary = [:]
+  config.timeoutIntervalForResource = 4
+  var request = URLRequest(url: url)
+  request.assumesHTTP3Capable = false
+  // The completion handler runs only after the whole body has arrived
+  URLSession(configuration: config).dataTask(with: request) { _, response, error in
+    finish(error == nil && response != nil)
+  }.resume()
+  dispatchMain()
+}
+
 let host = NWEndpoint.Host(args[2])
 let connection: NWConnection
 

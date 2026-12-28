@@ -54,6 +54,8 @@ build() {
 
 ensure_built() {
   [[ "$(cat "$UTUNWS_DIR/COMMIT" 2>/dev/null)" == "$UTUNWS_COMMIT" ]] || build
+  [[ "$UTUNWS_DIR/net-probe" -nt "$UTILS_DIR/net-probe.swift" ]] \
+    || xcrun swiftc -O "$UTILS_DIR/net-probe.swift" -o "$UTUNWS_DIR/net-probe"
 }
 
 list() {
