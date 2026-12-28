@@ -5,7 +5,7 @@ DPI bypass for YouTube and Discord on macOS. Same idea as [Flowseal/zapret-disco
 There is no WinDivert on Mac, so the engine is different — [bol-van/zapret](https://github.com/bol-van/zapret), the **`tpws`** binary in SOCKS mode. Windows strategies with `--dpi-desync=fake,multisplit` and `.bin` fakes do not port here.
 
 > [!CAUTION]
-> Discord voice channels on macOS are **not** bypassed. They need UDP, and `tpws` only handles TCP. For voice, use a VPN.
+> Discord voice needs UDP, and the default engine `tpws` only handles TCP. For voice, switch to [`utunws`](#engines-tpws-and-utunws) or use a VPN.
 
 > [!IMPORTANT]
 > There are no prebuilt binaries in the repo. On first run the script clones `bol-van/zapret` and builds `tpws` (`make mac`). Xcode Command Line Tools are required.
@@ -178,6 +178,8 @@ If text/images fail to load with `PROXY_MODE=off` — either switch back to **pa
 - **Rebuild tpws** — rebuild from `bol-van/zapret`
 - **Run Diagnostics / Tests** — checks and Discord cache cleanup
 - **Find Working Strategy** — tries every strategy on a spare port and suggests the best one
+- **Engine** — `tpws` or `utunws`, see below
+- **Find YouTube Technique** — for `utunws`
 - **TCP 16-20 KB Freeze Test** — shows hosts where the provider lets the connection open and then freezes it. Host list: [dpi-checkers](https://github.com/hyperion-cs/dpi-checkers)
 
 From the terminal:
@@ -194,6 +196,33 @@ From the terminal:
 ./service.command dpi
 ./service.command language
 ```
+
+---
+
+## Engines: tpws and utunws
+
+`tpws` is the default. It is a proxy: it cannot send fake packets and does not handle UDP.
+
+`utunws` is the zapret2 engine with a macOS layer: PF routes outgoing traffic into a `utun` interface, the engine changes the packets and sends them out through BPF. It needs no proxy and also handles QUIC and Discord voice.
+
+Switch in the menu (item 20) or in the terminal:
+
+```bash
+./service.command engine utunws    # or tpws
+./service.command youtube          # if YouTube does not open: finds separate techniques for it
+./utils/compare-engines.sh         # tpws against utunws on your network
+```
+
+Start, Stop, Install Service, Switch Strategy and IPSet Filter work for the chosen engine. When you switch, the new engine takes over autostart, and `tpws` with its proxy is turned off only after `utunws` has started.
+
+With `utunws`:
+
+- **Keep HTTP/3 (QUIC) on in the browser**: some providers block YouTube video servers over TCP so that only QUIC gets through. The advice above to turn QUIC off is for `tpws`
+- Autostart is a LaunchDaemon: it starts at boot, before login, from a copy in `/Library/Application Support/zapret-macos-easy-utunws` that only root can change. After editing lists, press Start to update the copy
+- TCP segmentation offload is off while it works and comes back on stop
+- IPv4 only; traffic that goes through a VPN interface is left alone
+- Built from source on first run, the commit is pinned
+- Engine and strategies: [bropines/zapret-mac-discord-youtube](https://github.com/bropines/zapret-mac-discord-youtube) (MIT), based on [zapret2](https://github.com/bol-van/zapret2) and [Flowseal](https://github.com/Flowseal/zapret-discord-youtube)
 
 ---
 
@@ -228,9 +257,9 @@ YouTube over HTTP/3 bypasses SOCKS. Keep **QUIC Block=1** or disable QUIC in the
 
 | Windows (Flowseal) | macOS (this project) |
 |--------------------|----------------------|
-| winws + WinDivert | tpws + SOCKS |
-| UDP Discord / games | no |
-| services.msc | LaunchAgent |
+| winws + WinDivert | tpws + SOCKS, or utunws + PF |
+| UDP Discord / games | Discord and QUIC with utunws |
+| services.msc | LaunchAgent / LaunchDaemon |
 | fake TLS/QUIC `.bin` | split / oob / disorder / tlsrec |
 
 zapret2 is not officially supported on macOS.
@@ -242,23 +271,6 @@ zapret2 is not officially supported on macOS.
 - macOS 12+
 - Xcode Command Line Tools
 - admin rights for proxy, `/etc/hosts`, and PF
-
-## Prototype: utunws engine
-
-An experiment, not part of the menu yet. `tpws` is a proxy: it cannot send fake packets and does not handle UDP. `utunws` is the zapret2 engine with a macOS layer: PF routes outgoing traffic into a `utun` interface, the engine changes the packets and sends them out through BPF. It handles QUIC and Discord voice and needs no proxy.
-
-```bash
-./utils/compare-engines.sh                # tpws against utunws on your network
-./service.command stop                    # turn the proxy off before using utunws
-./utils/utunws.sh start general           # strategies: ./utils/utunws.sh list
-./utils/utunws.sh youtube                 # if YouTube pages or videos do not open: finds separate techniques for them
-./utils/utunws.sh stop
-```
-
-- Built from source on first run, the commit is pinned. Needs `sudo`
-- IPv4 only; traffic that goes through a VPN interface is left alone
-- Not installed anywhere, stops after a reboot
-- Engine and strategies: [bropines/zapret-mac-discord-youtube](https://github.com/bropines/zapret-mac-discord-youtube) (MIT), based on [zapret2](https://github.com/bol-van/zapret2) and [Flowseal](https://github.com/Flowseal/zapret-mac-discord-youtube)
 
 ## License
 

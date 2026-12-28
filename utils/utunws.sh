@@ -82,10 +82,6 @@ check_intercept() {
   (( ${after:-0} - ${before:-0} > 400 ))
 }
 
-proxy_is_on() {
-  scutil --proxy | grep -Eq "127\.0\.0\.1:$PAC_HTTP_PORT|SOCKSEnable : 1"
-}
-
 start() {
   local strategy="${1:-$UTUNWS_STRATEGY}" mode="${2:-$IPSET_MODE}" state
   local youtube="${3-$(cat "$YOUTUBE_FILE" 2>/dev/null)}" video="${4-$(cat "$VIDEO_FILE" 2>/dev/null)}"

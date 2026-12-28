@@ -876,6 +876,11 @@ EOF
 }
 
 install_service() {
+  if [[ "$ENGINE" == utunws ]]; then
+    start_utunws install "${1:-}"
+    return
+  fi
+  drop_utunws
   local strategy="${1:-$CURRENT_STRATEGY}"
   CURRENT_STRATEGY="$strategy"
   save_state
@@ -897,7 +902,8 @@ install_service() {
   info "$(_ service_installed "$LAUNCH_LABEL" "$strategy")"
 }
 
-remove_service() {
+# Remove the tpws service, stop tpws and turn off everything that sends traffic to it.
+drop_tpws() {
   launchctl bootout "gui/$(id -u)/$LAUNCH_LABEL" >/dev/null 2>&1 || true
   rm -f "$LAUNCH_AGENT" "$SERVICE_LAUNCHER" "$SERVICE_ROOT_FILE"
   rm -rf "$SERVICE_BUNDLE"
@@ -905,6 +911,45 @@ remove_service() {
   stop_pac_server
   proxy_off
   quic_disable
+}
+
+tpws_in_use() {
+  is_running || service_loaded || [[ -f "$LAUNCH_AGENT" ]] || proxy_is_on
+}
+
+proxy_is_on() {
+  local settings
+  settings="$(scutil --proxy)"
+  [[ "$settings" == *"127.0.0.1:$PAC_HTTP_PORT/"* ]] ||
+    [[ "$settings" == *"SOCKSEnable : 1"* && "$settings" == *"SOCKSPort : $SOCKS_PORT"* ]]
+}
+
+drop_utunws() {
+  if utunws_installed; then
+    "$UTILS_DIR/utunws.sh" uninstall
+  elif utunws_running; then
+    "$UTILS_DIR/utunws.sh" stop
+  fi
+}
+
+# tpws goes away only after utunws has started, so a failure leaves everything as it was.
+# Args: start, restart or install; strategy.
+start_utunws() {
+  local strategy="${2:-$UTUNWS_STRATEGY}"
+  UTUNWS_QUIET_PROXY=1 "$UTILS_DIR/utunws.sh" "$1" "$strategy" "$IPSET_MODE" || return 1
+  UTUNWS_STRATEGY="$strategy"
+  save_state
+  if tpws_in_use; then
+    drop_tpws >/dev/null
+    info "$(_ engine_tpws_off)"
+  fi
+}
+
+remove_service() {
+  drop_utunws
+  if [[ "$ENGINE" == tpws ]] || tpws_in_use; then
+    drop_tpws
+  fi
   info "$(_ service_removed)"
 }
 
@@ -914,7 +959,60 @@ service_loaded() {
 
 # --- start/stop combo ---
 
+engine_strategy() {
+  if [[ "$ENGINE" == utunws ]]; then print -r -- "$UTUNWS_STRATEGY"; else print -r -- "$CURRENT_STRATEGY"; fi
+}
+
+set_engine_strategy() {
+  if [[ "$ENGINE" == utunws ]]; then UTUNWS_STRATEGY="$1"; else CURRENT_STRATEGY="$1"; fi
+  save_state
+}
+
+engine_running() {
+  if [[ "$ENGINE" == utunws ]]; then utunws_running; else is_running; fi
+}
+
+engine_installed() {
+  if [[ "$ENGINE" == utunws ]]; then utunws_installed; else service_loaded; fi
+}
+
+# Whatever the old engine was doing (nothing, running, starting by itself) the new one does.
+switch_engine() {
+  local new="$1" old="$ENGINE" action=""
+  [[ "$new" == tpws || "$new" == utunws ]] || { err "$(_ engine_unknown "$new")"; return 1; }
+  if [[ "$new" == "$old" ]]; then
+    info "$(_ engine_now "$new")"
+    return 0
+  fi
+  if engine_installed; then
+    action=install_service
+  elif engine_running; then
+    action=do_start
+  fi
+  ENGINE="$new"
+  save_state
+  if [[ -n "$action" ]] && ! "$action"; then
+    ENGINE="$old"
+    save_state
+    err "$(_ engine_failed "$new" "$old")"
+    # utunws is stopped before tpws starts, the other way round nothing has been touched
+    [[ "$old" == tpws ]] || "$action" || true
+    return 1
+  fi
+  info "$(_ engine_now "$new")"
+  if [[ "$new" == utunws ]]; then
+    info "$(_ engine_youtube_hint)"
+  elif [[ "$PROXY_MODE" == off ]]; then
+    warn "$(_ engine_proxy_hint)"
+  fi
+}
+
 do_start() {
+  if [[ "$ENGINE" == utunws ]]; then
+    start_utunws restart "${1:-}"
+    return
+  fi
+  drop_utunws
   local strategy="${1:-$CURRENT_STRATEGY}"
   CURRENT_STRATEGY="$strategy"
   save_state
@@ -940,6 +1038,11 @@ do_start() {
 }
 
 do_stop() {
+  if utunws_running || utunws_installed; then
+    "$UTILS_DIR/utunws.sh" stop
+    ! utunws_installed || warn "$(_ utunws_until_reboot)"
+    [[ "$ENGINE" == tpws ]] || tpws_in_use || return 0
+  fi
   if service_loaded; then
     warn "$(_ launchagent_still)"
   fi
@@ -955,7 +1058,24 @@ print_status() {
   print
   title "zapret-macos-easy  v$LOCAL_VERSION"
   print "macOS:         $(macos_version) ($(uname -m))"
-  print "$(_ status_strategy "$CURRENT_STRATEGY")"
+  print "$(_ status_engine "$ENGINE")"
+  print "$(_ status_strategy "$(engine_strategy)")"
+  if [[ "$ENGINE" == utunws ]]; then
+    print "IPSet:         $IPSET_MODE"
+    if utunws_running; then
+      print "$(_ status_utunws_on "${fg[green]}" "${reset_color}" "$(<"$UTUNWS_RUN/info")")"
+    else
+      print "$(_ status_utunws_off "${fg[red]}" "${reset_color}")"
+    fi
+    if utunws_installed; then
+      print "$(_ status_daemon_on)"
+    else
+      print "$(_ status_daemon_off)"
+    fi
+    ! proxy_is_on || warn "$(_ utunws_proxy_on)"
+    print
+    return 0
+  fi
   print "$(_ status_proxy "$PROXY_MODE")"
   print "QUIC block:    $BLOCK_QUIC"
   print "IPSet:         $IPSET_MODE"

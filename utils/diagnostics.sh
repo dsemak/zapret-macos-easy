@@ -23,28 +23,39 @@ else
   bad "$(_ diag_xcode_missing)"
 fi
 
-if [[ -x "$BIN_DIR/tpws" ]]; then
-  ok "tpws: $("$BIN_DIR/tpws" --version 2>/dev/null | head -n 1 || echo present)"
+if [[ "$ENGINE" == utunws ]]; then
+  if utunws_running; then
+    ok "$(_ utunws_running "$(<"$UTUNWS_RUN/info")")"
+  else
+    bad "$(_ utunws_not_running)"
+    [[ ! -s "$UTUNWS_RUN/log" ]] || tail -n 3 "$UTUNWS_RUN/log"
+  fi
+  if utunws_installed; then ok "$(_ status_daemon_on)"; else hint "$(_ status_daemon_off)"; fi
+  ! proxy_is_on || hint "$(_ utunws_proxy_on)"
 else
-  bad "$(_ diag_tpws_missing)"
-fi
+  if [[ -x "$BIN_DIR/tpws" ]]; then
+    ok "tpws: $("$BIN_DIR/tpws" --version 2>/dev/null | head -n 1 || echo present)"
+  else
+    bad "$(_ diag_tpws_missing)"
+  fi
 
-if is_running; then
-  ok "$(_ diag_tpws_proc "$(tpws_pid)")"
-else
-  bad "$(_ diag_tpws_not_running)"
-fi
+  if is_running; then
+    ok "$(_ diag_tpws_proc "$(tpws_pid)")"
+  else
+    bad "$(_ diag_tpws_not_running)"
+  fi
 
-if lsof -nP -iTCP:"$SOCKS_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
-  ok "$(_ diag_port_ok "$SOCKS_PORT")"
-else
-  bad "$(_ diag_port_fail "$SOCKS_PORT")"
-fi
+  if lsof -nP -iTCP:"$SOCKS_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+    ok "$(_ diag_port_ok "$SOCKS_PORT")"
+  else
+    bad "$(_ diag_port_fail "$SOCKS_PORT")"
+  fi
 
-if service_loaded; then
-  ok "$(_ diag_agent_ok "$LAUNCH_LABEL")"
-else
-  hint "$(_ diag_agent_hint)"
+  if service_loaded; then
+    ok "$(_ diag_agent_ok "$LAUNCH_LABEL")"
+  else
+    hint "$(_ diag_agent_hint)"
+  fi
 fi
 
 print
@@ -98,7 +109,7 @@ for url in https://www.youtube.com https://discord.com https://www.google.com; d
   fi
 done
 
-if is_running; then
+if [[ "$ENGINE" == tpws ]] && is_running; then
   print
   title "$(_ diag_socks_title "$SOCKS_PORT")"
   for url in https://www.youtube.com https://discord.com https://i.ytimg.com; do
@@ -127,6 +138,8 @@ else
 fi
 
 print
-hint "$(_ diag_voice_hint)"
-hint "$(_ diag_quic_hint)"
+if [[ "$ENGINE" == tpws ]]; then
+  hint "$(_ diag_voice_hint)"
+  hint "$(_ diag_quic_hint)"
+fi
 print

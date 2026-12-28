@@ -24,6 +24,8 @@ if is_running; then
   warn "$(_ run_stopping_prev)"
 fi
 
+# "general (ALT)" is called general-alt in utunws
+[[ "$ENGINE" != utunws ]] || strategy="${${${strategy:l}//[()]/}// /-}"
 do_start "$strategy"
 
 print

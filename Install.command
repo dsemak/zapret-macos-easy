@@ -10,7 +10,7 @@ print
 title "$(_ install_title)"
 print "$(_ install_note)"
 print
-install_service "$CURRENT_STRATEGY"
+install_service
 print
 info "$(_ install_done)"
 pause

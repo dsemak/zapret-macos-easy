@@ -12,9 +12,12 @@ TARGETS="$UTILS_DIR/targets.txt"
 
 print
 title "$(_ tests_title)"
-if is_running; then
+if [[ "$ENGINE" == tpws ]] && is_running; then
   info "$(_ tests_via_socks "$SOCKS_PORT")"
   CURL_PROXY=(--noproxy '' --socks5-hostname "127.0.0.1:${SOCKS_PORT}")
+elif utunws_running; then
+  info "$(_ tests_via_utunws)"
+  CURL_PROXY=(-4 --noproxy '*')
 else
   warn "$(_ tests_direct)"
   CURL_PROXY=(--noproxy '*')
