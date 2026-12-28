@@ -172,7 +172,7 @@ dispatch() {
     11) choose_language_menu ;;
     12) update_ipset ;;
     13) update_hosts ;;
-    14) update_hostlists; generate_pac; info "$(_ pac_updated)" ;;
+    14) update_hostlists && { generate_pac; info "$(_ pac_updated)"; } ;;
     15) stop_tpws; build_tpws; info "$(_ rebuild_hint)" ;;
     16) "$UTILS_DIR/diagnostics.sh" ;;
     17) "$UTILS_DIR/tests.sh" ;;

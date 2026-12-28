@@ -69,7 +69,7 @@ fi
 
 print
 title "$(_ diag_lists_title)"
-for f in list-google.txt list-general.txt list-exclude.txt list-general-user.txt list-exclude-user.txt ipset-all.txt; do
+for f in list-google.txt list-google-mac.txt list-general.txt list-exclude.txt list-general-user.txt list-exclude-user.txt ipset-all.txt; do
   if [[ -f "$LISTS_DIR/$f" ]]; then
     ok "$(_ diag_lines "$f" "$(wc -l < "$LISTS_DIR/$f" | tr -d ' ')")"
   else

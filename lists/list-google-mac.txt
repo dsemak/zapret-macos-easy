@@ -1,0 +1,38 @@
+# Not in Flowseal lists. "Update Hostlists" does not overwrite this file.
+# Google login / OAuth / account (Safari hangs on SetSID without these domains)
+accounts.google.com
+accounts.youtube.com
+myaccount.google.com
+oauthaccountmanager.googleapis.com
+googleapis.com
+www.googleapis.com
+content.googleapis.com
+apis.google.com
+clients.google.com
+clients1.google.com
+clients2.google.com
+clients3.google.com
+clients4.google.com
+clients5.google.com
+clients6.google.com
+google.com
+www.google.com
+gstatic.com
+ssl.gstatic.com
+fonts.gstatic.com
+encrypted-tbn0.gstatic.com
+encrypted-tbn1.gstatic.com
+encrypted-tbn2.gstatic.com
+encrypted-tbn3.gstatic.com
+googleusercontent.com
+lh3.googleusercontent.com
+lh4.googleusercontent.com
+lh5.googleusercontent.com
+lh6.googleusercontent.com
+ggpht.com
+
+# Discord CDN sometimes via google storage
+discord-attachments-uploads-prd.storage.googleapis.com
+signaler-pa.clients6.google.com
+android.clients.google.com
+people-pa.googleapis.com

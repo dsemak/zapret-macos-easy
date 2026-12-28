@@ -25,6 +25,7 @@ argv=(
   --pidfile="$PID_FILE"
   --filter-tcp=80,443,2053,2083,2087,2096,8443
   --hostlist="$LISTS_DIR/list-google.txt"
+  --hostlist="$LISTS_DIR/list-google-mac.txt"
   --hostlist="$LISTS_DIR/list-general.txt"
   --hostlist="$LISTS_DIR/list-general-user.txt"
   --hostlist-exclude="$LISTS_DIR/list-exclude.txt"

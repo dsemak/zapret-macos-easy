@@ -205,6 +205,7 @@ Start with `general`. If it fails — ALT, then ALT6–ALT8 (tlsrec), then SIMPL
 
 - `lists/list-general-user.txt` — add
 - `lists/list-exclude-user.txt` — exclude
+- `lists/list-google-mac.txt` — extra Google domains (login, avatars) that Flowseal does not have; list updates do not touch it
 - `lists/ipset-all.txt` / `ipset-exclude-user.txt` — IPs (if IPSet = `loaded`)
 
 `*-user.txt` files appear after the first run. After edits: Stop → Start so PAC is rebuilt.

@@ -319,6 +319,7 @@ start_tpws() {
     --pidfile="$PID_FILE"
     --filter-tcp=80,443,2053,2083,2087,2096,8443
     --hostlist="$LISTS_DIR/list-google.txt"
+    --hostlist="$LISTS_DIR/list-google-mac.txt"
     --hostlist="$LISTS_DIR/list-general.txt"
     --hostlist="$LISTS_DIR/list-general-user.txt"
     --hostlist-exclude="$LISTS_DIR/list-exclude.txt"
@@ -351,7 +352,7 @@ start_tpws() {
 
 collect_domains() {
   local f domain
-  for f in "$LISTS_DIR/list-google.txt" "$LISTS_DIR/list-general.txt" "$LISTS_DIR/list-general-user.txt"; do
+  for f in "$LISTS_DIR/list-google.txt" "$LISTS_DIR/list-google-mac.txt" "$LISTS_DIR/list-general.txt" "$LISTS_DIR/list-general-user.txt"; do
     [[ -f "$f" ]] || continue
     while IFS= read -r domain || [[ -n "$domain" ]]; do
       domain="${domain%%#*}"
@@ -459,7 +460,7 @@ apply_proxy() {
 # --- QUIC via PF ---
 
 resolve_quic_ips() {
-  python3 - "$LISTS_DIR/list-google.txt" "$LISTS_DIR/list-general.txt" "$IP_CACHE" <<'PY'
+  python3 - "$LISTS_DIR/list-google.txt" "$LISTS_DIR/list-google-mac.txt" "$LISTS_DIR/list-general.txt" "$IP_CACHE" <<'PY'
 import socket, sys, os
 paths, out = sys.argv[1:-1], sys.argv[-1]
 wanted_suffixes = (
@@ -565,9 +566,27 @@ PY
   info "$(_ hosts_updated)"
 }
 
+# Download Flowseal files into lists/. Args: remote=local pairs. Nothing is replaced unless all succeed.
+fetch_lists() {
+  local tmp pair
+  tmp="$(mktemp -d)"
+  for pair in "$@"; do
+    if ! curl -fsSL --connect-timeout 10 --max-time 60 "$FLOWSEAL_RAW/${pair%%=*}" -o "$tmp/${pair#*=}" \
+      || [[ ! -s "$tmp/${pair#*=}" ]]; then
+      rm -rf "$tmp"
+      return 1
+    fi
+  done
+  for pair in "$@"; do
+    # cp keeps permissions of the existing file
+    cp "$tmp/${pair#*=}" "$LISTS_DIR/${pair#*=}"
+  done
+  rm -rf "$tmp"
+}
+
 update_ipset() {
   info "$(_ ipset_downloading)"
-  if curl -fsSL "$FLOWSEAL_RAW/.service/ipset-service.txt" -o "$LISTS_DIR/ipset-all.txt"; then
+  if fetch_lists .service/ipset-service.txt=ipset-all.txt; then
     info "$(_ ipset_updated)"
   else
     err "$(_ ipset_download_fail)"
@@ -577,10 +596,11 @@ update_ipset() {
 
 update_hostlists() {
   info "$(_ hostlists_updating)"
-  curl -fsSL "$FLOWSEAL_RAW/lists/list-general.txt" -o "$LISTS_DIR/list-general.txt"
-  curl -fsSL "$FLOWSEAL_RAW/lists/list-google.txt" -o "$LISTS_DIR/list-google.txt"
-  curl -fsSL "$FLOWSEAL_RAW/lists/list-exclude.txt" -o "$LISTS_DIR/list-exclude.txt"
-  curl -fsSL "$FLOWSEAL_RAW/lists/ipset-exclude.txt" -o "$LISTS_DIR/ipset-exclude.txt"
+  if ! fetch_lists lists/list-general.txt=list-general.txt lists/list-google.txt=list-google.txt \
+    lists/list-exclude.txt=list-exclude.txt lists/ipset-exclude.txt=ipset-exclude.txt; then
+    err "$(_ hostlists_download_fail)"
+    return 1
+  fi
   info "$(_ hostlists_updated)"
 }
 
