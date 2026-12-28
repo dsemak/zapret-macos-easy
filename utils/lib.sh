@@ -290,6 +290,34 @@ stop_tpws() {
   done
 }
 
+# Fills $reply with tpws profiles for the given strategy flags.
+# A single profile needs both the hostlist and the ipset to match, so IPSet goes
+# to its own profile: it catches hosts that are not in the domain lists.
+tpws_filter_args() {
+  local flags="$1"
+  local ports=80,443,2053,2083,2087,2096,8443
+  local -a exclude
+  exclude=(
+    --hostlist-exclude="$LISTS_DIR/list-exclude.txt"
+    --hostlist-exclude="$LISTS_DIR/list-exclude-user.txt"
+    --ipset-exclude="$LISTS_DIR/ipset-exclude.txt"
+    --ipset-exclude="$LISTS_DIR/ipset-exclude-user.txt"
+  )
+  reply=(
+    --filter-tcp="$ports"
+    --hostlist="$LISTS_DIR/list-google.txt"
+    --hostlist="$LISTS_DIR/list-google-mac.txt"
+    --hostlist="$LISTS_DIR/list-general.txt"
+    --hostlist="$LISTS_DIR/list-general-user.txt"
+    "${exclude[@]}"
+    ${=flags}
+  )
+  case "$IPSET_MODE" in
+    loaded) reply+=(--new --filter-tcp="$ports" --ipset="$LISTS_DIR/ipset-all.txt" "${exclude[@]}" ${=flags}) ;;
+    any)    reply+=(--new --filter-tcp="$ports" "${exclude[@]}" ${=flags}) ;;
+  esac
+}
+
 start_tpws() {
   local strategy="${1:-$CURRENT_STRATEGY}"
   ensure_user_lists
@@ -317,21 +345,9 @@ start_tpws() {
     --socks
     --maxconn="$MAXCONN"
     --pidfile="$PID_FILE"
-    --filter-tcp=80,443,2053,2083,2087,2096,8443
-    --hostlist="$LISTS_DIR/list-google.txt"
-    --hostlist="$LISTS_DIR/list-google-mac.txt"
-    --hostlist="$LISTS_DIR/list-general.txt"
-    --hostlist="$LISTS_DIR/list-general-user.txt"
-    --hostlist-exclude="$LISTS_DIR/list-exclude.txt"
-    --hostlist-exclude="$LISTS_DIR/list-exclude-user.txt"
-    --ipset-exclude="$LISTS_DIR/ipset-exclude.txt"
-    --ipset-exclude="$LISTS_DIR/ipset-exclude-user.txt"
   )
-  case "$IPSET_MODE" in
-    loaded) argv+=(--ipset="$LISTS_DIR/ipset-all.txt") ;;
-    any)    argv+=(--ipset-ip=0.0.0.0/0,::/0) ;;
-  esac
-  argv+=(${=flags})
+  tpws_filter_args "$flags"
+  argv+=("${reply[@]}")
 
   if ! "${argv[@]}" >>"$LOG_FILE" 2>&1; then
     err "$(_ tpws_start_fail "$LOG_FILE")"

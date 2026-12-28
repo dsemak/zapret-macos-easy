@@ -172,7 +172,7 @@ If text/images fail to load with `PROXY_MODE=off` — either switch back to **pa
 - **Switch Strategy** — change tpws strategy
 - **System Proxy** — `pac` (usually what you want) / `socks` (all traffic into tpws) / `off` (proxy only by hand in the browser: `127.0.0.1:9876`)
 - **QUIC Block** — drop UDP/443 to YouTube/Discord via PF
-- **IPSet Filter** — `none` / `loaded` / `any`
+- **IPSet Filter** — what else to bypass besides the domain lists: `none` / `loaded` (IPs from `ipset-all.txt`) / `any` (everything not excluded). Matters mostly in `socks` mode: PAC only sends listed domains to tpws
 - **Language** — English (En) or Russian (Ru); stored in `state.conf`
 - **Update IPSet / Hosts / Hostlists** — fresher files from Flowseal
 - **Rebuild tpws** — rebuild from `bol-van/zapret`
