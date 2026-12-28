@@ -2,22 +2,28 @@
 
 DPI bypass for YouTube and Discord on macOS. Same idea as [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube) on Windows: strategies, a `service` menu, autostart, domain lists, hosts, diagnostics.
 
-There is no WinDivert on Mac, so the engine is different — [bol-van/zapret](https://github.com/bol-van/zapret), the **`tpws`** binary in SOCKS mode. Windows strategies with `--dpi-desync=fake,multisplit` and `.bin` fakes do not port here.
+There is no WinDivert on Mac, so there are two engines to choose from:
 
-> [!CAUTION]
-> Discord voice needs UDP, and the default engine `tpws` only handles TCP. For voice, switch to [`utunws`](#engines-tpws-and-utunws) or use a VPN.
+| | `tpws` (default) | `utunws` |
+|---|---|---|
+| How it works | local SOCKS proxy + PAC, only domains from `lists/` go through it | changes outgoing packets, no proxy |
+| TCP (sites, Discord chat) | yes | yes |
+| UDP (QUIC, Discord voice) | no | yes |
+| Fake packets, as in Windows strategies | no | yes |
+| QUIC in the browser | off | **on** |
+| Autostart | at login | at boot |
+
+Try `utunws` if you need Discord voice or `tpws` does not open YouTube. More in [Engines](#engines).
 
 > [!IMPORTANT]
-> There are no prebuilt binaries in the repo. On first run the script clones `bol-van/zapret` and builds `tpws` (`make mac`). Xcode Command Line Tools are required.
-
-On macOS 14.5+ (Sonoma and newer) zapret’s transparent PF mode is broken, so this project defaults to **SOCKS + PAC**: only domains from `lists/` go through the proxy; everything else goes direct.
+> There are no prebuilt binaries in the repo. The engine is built from source on first run, so Xcode Command Line Tools are required.
 
 ---
 
 ## Quick start
 
-1. Configure DNS in the browser (see below) — without working DNS the rest is often pointless.
-2. Download/clone the project and unpack it.
+1. Configure DNS in the browser (see [Browsers](#browsers)): without working DNS the rest is often pointless.
+2. Download and unpack the [latest release](https://github.com/dsemak/zapret-macos-easy/releases/latest) or clone the project.
 3. In Terminal:
 
 ```bash
@@ -27,22 +33,27 @@ chmod +x Install.command service.command general*.command utils/*.sh
 ./service.command
 ```
 
-Or double-click `service.command` in Finder. For login autostart in one step, use `Install.command`.
+4. Choose the language, **En** or **Ru** (asked once).
+5. To use `utunws`, choose **Engine** (item 20). For `tpws` skip this step.
+6. Choose **Start** (item 4) and check YouTube and Discord.
+7. If something does not open:
+   - `tpws`: **Find Working Strategy** (item 18)
+   - `utunws`: **Find YouTube Technique** (item 21) for YouTube, **Switch Strategy** (item 6) for the rest
+8. When it works, choose **Install Service** (item 1) for autostart.
 
-4. On first launch, choose language **En** or **Ru** (saved for later runs).
-5. Choose **Start** (or run `general.command` directly).
-6. If YouTube/Discord still fail — run **Find Working Strategy** from the menu, or try `general (ALT).command`, `general (ALT2).command`, and so on until a strategy works.
-7. When it works: `service.command` → **Install Service** (autostart at login).
+Later you can open `service.command` from Finder. `Install.command` does the autostart step alone.
 
 ---
 
 ## Browsers
 
-The script enables a system PAC (`http://127.0.0.1:9877/zapret.pac`). Safari, Chrome, Edge, Yandex Browser, and other Chromium browsers usually pick it up. Firefox is separate — it has its own proxy logic.
+**With `utunws`** set up only DNS. Skip everything about the proxy and leave QUIC / HTTP/3 on: some providers let YouTube video through only over QUIC. If you turned it off for `tpws` before, turn it back on.
+
+**With `tpws`** the script enables a system PAC (`http://127.0.0.1:9877/zapret.pac`). Safari, Chrome, Edge, Yandex Browser, and other Chromium browsers usually pick it up. Firefox is separate — it has its own proxy logic.
 
 **Secure DNS (DoH)** is worth enabling almost everywhere. Cloudflare (`1.1.1.1`) is blocked by some ISPs — then use Google: `https://dns.google/dns-query`.
 
-**QUIC / HTTP/3** bypasses SOCKS (it is UDP). The project enables **QUIC Block** via PF by default. If the block did not apply (no PF rights, odd Wi‑Fi, etc.) — disable QUIC in the browser manually.
+**QUIC / HTTP/3** (`tpws` only) bypasses SOCKS because it is UDP. The project enables **QUIC Block** via PF by default. If the block did not apply (no PF rights, odd Wi‑Fi, etc.) — disable QUIC in the browser manually.
 
 ### Safari
 
@@ -56,7 +67,7 @@ Simplest option on Sonoma/Sequoia:
 
 Plain DNS without encryption: **System Settings → Network → your Wi‑Fi → Details → DNS** and set e.g. `8.8.8.8` / `8.8.4.4`.
 
-Proxy: Safari uses system Auto Proxy — after **Start** you do not need to enable anything else.
+Proxy (`tpws`): Safari uses system Auto Proxy — after **Start** you do not need to enable anything else.
 
 QUIC cannot be turned off in Safari stock UI. If YouTube still “floats” over HTTP/3 — keep **QUIC Block=1** in the menu or switch to Chrome/Firefox.
 
@@ -139,11 +150,9 @@ Proxy is system.
 
 ### Discord (app, not browser)
 
-Discord web in the browser uses the same PAC as YouTube.
+With `utunws` the app needs no settings, voice included.
 
-The desktop app on macOS usually follows the system proxy in **pac** mode. Voice still will not work (UDP) — that is a `tpws` limit, not a browser issue.
-
-If text/images fail to load with `PROXY_MODE=off` — either switch back to **pac**, or set SOCKS `127.0.0.1:9876` via a third-party proxy helper (Discord has no proper proxy UI).
+With `tpws` the app usually follows the system proxy in **pac** mode, as Discord in the browser does. Voice does not work: it needs UDP. If text or images fail to load with `PROXY_MODE=off`, switch back to **pac**.
 
 ### Quick check that the browser is “in the loop”
 
@@ -152,7 +161,7 @@ If text/images fail to load with `PROXY_MODE=off` — either switch back to **pa
 3. Open Discord (web or app) — chat/servers.
 4. If it fails — switch strategy (ALT → ALT2 → …) before touching DNS.
 5. Suspect DNS if domains “do not resolve” or an ISP stub page opens. Change DoH and restart the browser.
-6. If video buffers oddly / ERR_QUIC / everything flickers — check QUIC Block or disable HTTP/3 manually.
+6. If video buffers oddly / ERR_QUIC / everything flickers — with `tpws` check QUIC Block or disable HTTP/3 manually, with `utunws` make sure HTTP/3 is on.
 
 ---
 
@@ -160,27 +169,27 @@ If text/images fail to load with `PROXY_MODE=off` — either switch back to **pa
 
 - **service.command** — menu like `service.bat`: service, proxy, lists, diagnostics
 - **general\*.command** — start a specific strategy
-- **config.conf** — port, PAC/SOCKS, QUIC, ipset
+- **config.conf** — engine, port, PAC/SOCKS, QUIC, ipset
 - **lists/** — domains and IPs (Flowseal-style format)
-- **utils/strategies.conf** — tpws flags per strategy
+- **utils/strategies.conf** — `tpws` flags per strategy
+- **utils/utunws-youtube.txt** — extra YouTube techniques for `utunws`
 
 ### service.command menu
 
-- **Install Service** — LaunchAgent (autostart at login)
-- **Remove Service** — unload agent, disable proxy, clear PF anchor
-- **Start / Stop** — without autostart
-- **Switch Strategy** — change tpws strategy
-- **System Proxy** — `pac` (usually what you want) / `socks` (all traffic into tpws) / `off` (proxy only by hand in the browser: `127.0.0.1:9876`)
-- **QUIC Block** — drop UDP/443 to YouTube/Discord via PF
-- **IPSet Filter** — what else to bypass besides the domain lists: `none` / `loaded` (IPs from `ipset-all.txt`) / `any` (everything not excluded). Matters mostly in `socks` mode: PAC only sends listed domains to tpws
-- **Language** — English (En) or Russian (Ru); stored in `state.conf`
+- **Install / Remove Service** — autostart. Remove also stops the engine and turns the proxy off
+- **Start / Stop** — the service stays installed: `utunws` stays stopped until a reboot, `tpws` may come back at once, so use Remove Service for it
+- **Switch Strategy** — strategies of the chosen engine
+- **System Proxy** (`tpws`) — `pac` (usually what you want) / `socks` (all traffic into tpws) / `off` (proxy only by hand in the browser: `127.0.0.1:9876`)
+- **QUIC Block** (`tpws`) — drop UDP/443 to YouTube/Discord via PF
+- **IPSet Filter** — what else to bypass besides the domain lists: `none` / `loaded` (IPs from `ipset-all.txt`) / `any` (everything not excluded). With `tpws` it matters mostly in `socks` mode: PAC only sends listed domains to it
+- **Language** — English (En) or Russian (Ru)
 - **Update IPSet / Hosts / Hostlists** — fresher files from Flowseal
-- **Rebuild tpws** — rebuild from `bol-van/zapret`
+- **Rebuild** — build the chosen engine again
 - **Run Diagnostics / Tests** — checks and Discord cache cleanup
-- **Find Working Strategy** — tries every strategy on a spare port and suggests the best one
-- **Engine** — `tpws` or `utunws`, see below
-- **Find YouTube Technique** — for `utunws`
-- **TCP 16-20 KB Freeze Test** — shows hosts where the provider lets the connection open and then freezes it. Host list: [dpi-checkers](https://github.com/hyperion-cs/dpi-checkers)
+- **Find Working Strategy** (`tpws`) — tries every strategy on a spare port and suggests the best one. With `utunws` it is **Compare Strategies**
+- **TCP 16-20 KB Freeze Test** — hosts where the provider lets the connection open and then freezes it. Host list: [dpi-checkers](https://github.com/hyperion-cs/dpi-checkers)
+- **Engine** — switch between `tpws` and `utunws`
+- **Find YouTube Technique** (`utunws`) — separate techniques for YouTube pages and video, about two minutes
 
 From the terminal:
 
@@ -190,6 +199,9 @@ From the terminal:
 ./service.command status
 ./service.command install
 ./service.command remove
+./service.command engine utunws    # or tpws
+./service.command strategy
+./service.command youtube
 ./service.command diagnostics
 ./service.command tests
 ./service.command find
@@ -199,38 +211,26 @@ From the terminal:
 
 ---
 
-## Engines: tpws and utunws
+## Engines
 
-`tpws` is the default. It is a proxy: it cannot send fake packets and does not handle UDP.
+Switch in the menu (item 20) or with `./service.command engine utunws`. The new engine takes over autostart. `tpws` and its proxy are turned off only after `utunws` has started. To compare both on your network, run `./utils/compare-engines.sh`.
 
-`utunws` is the zapret2 engine with a macOS layer: PF routes outgoing traffic into a `utun` interface, the engine changes the packets and sends them out through BPF. It needs no proxy and also handles QUIC and Discord voice.
+### tpws
 
-Switch in the menu (item 20) or in the terminal:
+From [bol-van/zapret](https://github.com/bol-van/zapret), in SOCKS mode: its transparent PF mode is broken on macOS 14.5+.
 
-```bash
-./service.command engine utunws    # or tpws
-./service.command youtube          # if YouTube does not open: finds separate techniques for it
-./utils/compare-engines.sh         # tpws against utunws on your network
-```
+Its strategies are not copies of the Windows ones: there are no fake packets, only split, OOB, disorder and tlsrec. Start with `general`. If it fails, try ALT, then ALT6–ALT8 (tlsrec), then SIMPLE. The order differs by provider, **Find Working Strategy** checks them all.
 
-Start, Stop, Install Service, Switch Strategy and IPSet Filter work for the chosen engine. When you switch, the new engine takes over autostart, and `tpws` with its proxy is turned off only after `utunws` has started.
+### utunws
 
-With `utunws`:
+The zapret2 engine with a macOS layer: PF routes outgoing traffic into a `utun` interface, the engine changes the packets and sends them out through BPF. Strategies are ports of the Windows ones.
 
-- **Keep HTTP/3 (QUIC) on in the browser**: some providers block YouTube video servers over TCP so that only QUIC gets through. The advice above to turn QUIC off is for `tpws`
-- Autostart is a LaunchDaemon: it starts at boot, before login, from a copy in `/Library/Application Support/zapret-macos-easy-utunws` that only root can change. After editing lists, press Start to update the copy
+- The service starts before login, from a copy in `/Library/Application Support/zapret-macos-easy-utunws` that only root can change
 - TCP segmentation offload is off while it works and comes back on stop
 - IPv4 only; traffic that goes through a VPN interface is left alone
-- Built from source on first run, the commit is pinned
-- Engine and strategies: [bropines/zapret-mac-discord-youtube](https://github.com/bropines/zapret-mac-discord-youtube) (MIT), based on [zapret2](https://github.com/bol-van/zapret2) and [Flowseal](https://github.com/Flowseal/zapret-discord-youtube)
+- Engine and strategies: [bropines/zapret-mac-discord-youtube](https://github.com/bropines/zapret-mac-discord-youtube) (MIT), based on [zapret2](https://github.com/bol-van/zapret2) and Flowseal. The commit is pinned
 
----
-
-## Strategies
-
-These are not copies of Windows strategies, but techniques for **tpws**. `--oob` and `--disorder` together are not allowed on macOS.
-
-Start with `general`. If it fails — ALT, then ALT6–ALT8 (tlsrec), then SIMPLE. Order differs by ISP: some get ALT2 immediately, others only tlsrec.
+`general*.command` files start the strategy with the same name in the chosen engine. FAKE, HOST, SIMPLE and TLSREC exist only in `tpws`, SIMPLE FAKE in both.
 
 ---
 
@@ -241,15 +241,15 @@ Start with `general`. If it fails — ALT, then ALT6–ALT8 (tlsrec), then SIMPL
 - `lists/list-google-mac.txt` — extra Google domains (login, avatars) that Flowseal does not have; list updates do not touch it
 - `lists/ipset-all.txt` / `ipset-exclude-user.txt` — IPs (if IPSet = `loaded`)
 
-`*-user.txt` files appear after the first run. After edits: Stop → Start so PAC is rebuilt.
+`*-user.txt` files appear after the first run. After edits choose **Start** again: both engines read the lists at start.
 
 ---
 
 ## If the internet “disappears” after start
 
-Most likely **socks** mode is on — then everything goes through tpws. Switch back to **pac** or **off**.
+With `tpws`: most likely **socks** mode is on — then everything goes through tpws. Switch back to **pac** or **off**.
 
-YouTube over HTTP/3 bypasses SOCKS. Keep **QUIC Block=1** or disable QUIC in the browser (see above).
+With `utunws`: choose **Stop**, then run `./service.command status` and **Run Diagnostics**.
 
 ---
 
@@ -257,12 +257,11 @@ YouTube over HTTP/3 bypasses SOCKS. Keep **QUIC Block=1** or disable QUIC in the
 
 | Windows (Flowseal) | macOS (this project) |
 |--------------------|----------------------|
-| winws + WinDivert | tpws + SOCKS, or utunws + PF |
-| UDP Discord / games | Discord and QUIC with utunws |
-| services.msc | LaunchAgent / LaunchDaemon |
-| fake TLS/QUIC `.bin` | split / oob / disorder / tlsrec |
-
-zapret2 is not officially supported on macOS.
+| winws + WinDivert | `tpws` + SOCKS, or `utunws` + PF |
+| UDP: Discord voice, QUIC | `utunws` |
+| games | no |
+| services.msc | LaunchAgent (`tpws`), LaunchDaemon (`utunws`) |
+| fake TLS/QUIC | `utunws` |
 
 ---
 
@@ -270,8 +269,8 @@ zapret2 is not officially supported on macOS.
 
 - macOS 12+
 - Xcode Command Line Tools
-- admin rights for proxy, `/etc/hosts`, and PF
+- admin rights for the proxy, `/etc/hosts`, PF and the `utunws` service
 
 ## License
 
-MIT. Domain lists from Flowseal; engine from bol-van/zapret.
+MIT. Domain lists from Flowseal; engines from bol-van/zapret and bropines/zapret-mac-discord-youtube.
