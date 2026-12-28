@@ -3,9 +3,11 @@
 # Built locally on first run (make mac)
 /bin/tpws
 /bin/tpws.dSYM/
+/bin/utunws/
 
 # Cloned from bol-van/zapret on first run
 /src/zapret/
+/src/utunws/
 
 # Runtime / local overrides
 *.log

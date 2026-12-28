@@ -162,6 +162,21 @@ ZMSG_EN=(
   dpi_summary "Opened: %s without bypass, %s with it, of %s hosts"
   lang_name_en "En"
   lang_name_ru "Ru"
+  utunws_cloning "Downloading utunws sources..."
+  utunws_building "Building utunws..."
+  utunws_build_fail "utunws was not built. Log: %s"
+  utunws_unknown "No such strategy: %s. Available:"
+  utunws_started "utunws is running: %s (ipset: %s)"
+  utunws_running "utunws is running: %s"
+  utunws_not_running "utunws is not running."
+  utunws_proxy_on "The system proxy is still on, so browsers go through tpws. Turn it off: ./service.command stop"
+  utunws_no_traffic "Traffic does not go through utunws, everything is switched back."
+  utunws_usage "Usage: %s build | list | start [strategy] [none|loaded|any] | stop | status"
+  cmp_title "tpws and utunws comparison"
+  cmp_note "Takes a minute or two, \"all\" about three. Browsers may lose connections while strategies change."
+  cmp_none "No utunws strategy did better than no bypass."
+  cmp_best "Best utunws strategy: %s"
+  cmp_dpi "16-20 KB freeze, hosts opened: %s without bypass, %s with utunws"
 )
 
 ZMSG_RU=(
@@ -323,6 +338,21 @@ ZMSG_RU=(
   dpi_summary "Открылось: %s без обхода, %s с обходом, всего хостов: %s"
   lang_name_en "En"
   lang_name_ru "Ru"
+  utunws_cloning "Скачиваю исходники utunws..."
+  utunws_building "Собираю utunws..."
+  utunws_build_fail "utunws не собрался. Лог: %s"
+  utunws_unknown "Нет такой стратегии: %s. Доступные:"
+  utunws_started "utunws работает: %s (ipset: %s)"
+  utunws_running "utunws работает: %s"
+  utunws_not_running "utunws не запущен."
+  utunws_proxy_on "Системный прокси включён, поэтому браузеры идут через tpws. Выключить: ./service.command stop"
+  utunws_no_traffic "Трафик не идёт через utunws, всё возвращено как было."
+  utunws_usage "Использование: %s build | list | start [стратегия] [none|loaded|any] | stop | status"
+  cmp_title "Сравнение tpws и utunws"
+  cmp_note "Займёт минуту-две, с \"all\" около трёх. Пока стратегии меняются, соединения в браузере могут рваться."
+  cmp_none "Ни одна стратегия utunws не дала результата лучше, чем без обхода."
+  cmp_best "Лучшая стратегия utunws: %s"
+  cmp_dpi "Зависание после 16-20 КБ, открылось хостов: %s без обхода, %s с utunws"
 )
 
 # Print localized string; optional printf args. No trailing newline in output of this helper

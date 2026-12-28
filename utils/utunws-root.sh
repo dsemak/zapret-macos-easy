@@ -1,0 +1,203 @@
+#!/bin/sh
+# Root part of the utunws prototype. Called by utunws.sh through sudo.
+#   start ENGINE_DIR LISTS_DIR STRATEGY IPSET_MODE PF_STATE
+#   stop
+# Everything root runs or reads later is first copied to $RUN, which belongs to root.
+# Nothing is installed: after a reboot no trace is left.
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
+umask 022
+set -u
+
+RUN=/var/run/zapret-macos-easy-utunws
+ANCHOR=com.apple/zapret-macos-easy-utunws
+UTUN=utun77
+ENGINE_PID=
+TOKEN=
+
+fail() { echo "utunws: $*" >&2; exit 1; }
+
+# render TEMPLATE LUA_DIR LISTS_DIR IPSET_FILE: engine config on stdout, needs no root.
+# YouTube WS is left out: it needs incoming packets, which do not come through utun.
+render() {
+  sed -e '/^@YTWS_/d' \
+    -e 's|^--hostlist="@LISTS@/list-google.txt"$|& --hostlist="@LISTS@/list-google-mac.txt"|' \
+    -e "s|@LUA@|$2|g" -e "s|@LISTS@|$3|g" -e "s|@IPSET@|$4|g" "$1"
+}
+if [ "${1:-}" = render ]; then
+  shift
+  render "$@"
+  exit
+fi
+
+[ "$(id -u)" = 0 ] || fail "root is required"
+
+clear_rules() { pfctl -a "$ANCHOR" -F all >/dev/null 2>&1; }
+
+stop_engine() {
+  [ -n "$ENGINE_PID" ] || return 0
+  kill "$ENGINE_PID" 2>/dev/null
+  i=0
+  while kill -0 "$ENGINE_PID" 2>/dev/null && [ "$i" -lt 20 ]; do
+    i=$((i + 1))
+    sleep 0.1
+  done
+  kill -9 "$ENGINE_PID" 2>/dev/null
+  wait "$ENGINE_PID" 2>/dev/null
+  ENGINE_PID=
+}
+
+default_route() {
+  route -n get default 2>/dev/null | awk '/interface:/{i=$2} /gateway:/{g=$2} END{if (i && g) print i, g}'
+}
+
+# --- supervisor ---
+
+# First the rules, then the engine: without the engine redirected packets are lost.
+cleanup() {
+  trap - EXIT INT TERM HUP
+  clear_rules
+  stop_engine
+  [ -z "$TOKEN" ] || pfctl -X "$TOKEN" >/dev/null 2>&1
+  rm -f "$RUN/ready" "$RUN/engine.pid" "$RUN/supervisor.pid" "$RUN/pf.token"
+}
+
+# Returns 0 when the network changed, 1 on failure.
+run_once() {
+  route=$(default_route)
+  [ -n "$route" ] || { echo "no default route, waiting"; sleep 3; return 0; }
+  iface=${route%% *}
+  gateway=${route#* }
+  case "$iface" in
+    en*) ;;
+    *) echo "default route goes through $iface (VPN?), waiting"; sleep 3; return 0 ;;
+  esac
+  ping -c 1 -t 1 "$gateway" >/dev/null 2>&1
+  mac=$(arp -n "$gateway" 2>/dev/null | awk '/ at /{print $4; exit}')
+  case "$mac" in
+    *:*:*:*:*:*) ;;
+    *) echo "no MAC address for gateway $gateway, waiting"; sleep 3; return 0 ;;
+  esac
+  ifconfig "$UTUN" >/dev/null 2>&1 && { echo "$UTUN is already in use"; return 1; }
+
+  # The engine gives up root by itself once utun and BPF are open
+  ZAPRET_IFACE="$iface" ZAPRET_GATEWAY_MAC="$mac" ZAPRET_GATEWAY6_MAC='' \
+    ZAPRET_UTUN_UNIT=$((${UTUN#utun} + 1)) "$RUN/bin/utunws" "@$RUN/engine.conf" &
+  ENGINE_PID=$!
+  echo "$ENGINE_PID" > "$RUN/engine.pid"
+  i=0
+  while ! ifconfig "$UTUN" >/dev/null 2>&1; do
+    i=$((i + 1))
+    if ! kill -0 "$ENGINE_PID" 2>/dev/null || [ "$i" -gt 50 ]; then
+      echo "the engine did not create $UTUN"
+      return 1
+    fi
+    sleep 0.1
+  done
+  ifconfig "$UTUN" 10.77.9.1 10.77.9.2 netmask 255.255.255.255 up || return 1
+  sleep 0.3  # utun appears before the engine has loaded lists and Lua
+  kill -0 "$ENGINE_PID" 2>/dev/null || { echo "the engine exited"; return 1; }
+
+  # "on $iface": traffic that goes into a VPN interface is left alone.
+  # The engine sends frames through BPF, past pf, so they do not come back here.
+  {
+    echo 'table <local> const { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 }'
+    echo "pass out quick on $iface route-to ($UTUN 10.77.9.2) inet proto tcp from any to ! <local> port {80,443,2053,2083,2087,2096,8443} user { >root } flags any $PF_STATE state"
+    echo "pass out quick on $iface route-to ($UTUN 10.77.9.2) inet proto udp from any to ! <local> port {443,19294:19344,50000:50100} user { >root } no state"
+  } > "$RUN/pf.rules"
+  pfctl -a "$ANCHOR" -f "$RUN/pf.rules" 2>"$RUN/pf.err" || { cat "$RUN/pf.err"; return 1; }
+  echo "ready: $iface, gateway $gateway"
+  : > "$RUN/ready"
+
+  while [ "$(default_route)" = "$route" ]; do
+    kill -0 "$ENGINE_PID" 2>/dev/null || { echo "the engine exited"; return 1; }
+    sleep 1
+  done
+  echo "network changed, restarting"
+  return 0
+}
+
+supervise() {
+  PF_STATE=$1
+  trap cleanup EXIT
+  trap 'exit 0' INT TERM HUP
+  echo $$ > "$RUN/supervisor.pid"
+  TOKEN=$(pfctl -E 2>&1 | awk '/Token :/{print $3}')
+  [ -n "$TOKEN" ] || fail "could not enable pf"
+  echo "$TOKEN" > "$RUN/pf.token"
+  while run_once; do
+    clear_rules
+    stop_engine
+  done
+  exit 1
+}
+
+# --- commands ---
+
+do_stop() {
+  pid=$(cat "$RUN/supervisor.pid" 2>/dev/null)
+  if [ -n "$pid" ]; then
+    kill "$pid" 2>/dev/null
+    i=0
+    while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 80 ]; do
+      i=$((i + 1))
+      sleep 0.1
+    done
+    kill -9 "$pid" 2>/dev/null
+  fi
+  # Normally the supervisor has cleaned up; the rest is for when it was killed
+  clear_rules
+  pid=$(cat "$RUN/engine.pid" 2>/dev/null)
+  [ -z "$pid" ] || kill -9 "$pid" 2>/dev/null
+  token=$(cat "$RUN/pf.token" 2>/dev/null)
+  [ -z "$token" ] || pfctl -X "$token" >/dev/null 2>&1
+  rm -rf "$RUN"
+}
+
+do_start() {
+  [ "$#" -eq 5 ] || fail "usage: start ENGINE_DIR LISTS_DIR STRATEGY IPSET_MODE PF_STATE"
+  engine=$1 lists=$2 strategy=$3 mode=$4 state=$5
+  case "$strategy" in *[!a-z0-9-]*|'') fail "bad strategy name" ;; esac
+  case "$state" in keep|no) ;; *) fail "bad pf state" ;; esac
+  template="$engine/strategies/$strategy.conf.in"
+  [ -f "$template" ] || fail "no such strategy: $strategy"
+  case "$mode" in
+    none|any) ipset="$RUN/ipset-$mode.txt" ;;
+    loaded) ipset="$RUN/lists/ipset-all.txt" ;;
+    *) fail "bad ipset mode" ;;
+  esac
+  pfctl -sr 2>/dev/null | grep -Fq 'anchor "com.apple/*"' || fail "pf has no com.apple/* anchor (custom /etc/pf.conf?)"
+
+  do_stop
+  mkdir "$RUN" "$RUN/lists" || fail "could not create $RUN"
+  cp -R "$engine/bin" "$engine/lua" "$RUN/" &&
+    cp "$engine/ipset-none.txt" "$engine/ipset-any.txt" "$RUN/" &&
+    cp "$lists"/*.txt "$RUN/lists/" &&
+    cp "$0" "$RUN/root.sh" || fail "could not copy files"
+  chown -R root:wheel "$RUN"
+  chmod -R u=rwX,go=rX "$RUN"
+  render "$template" "$RUN/lua" "$RUN/lists" "$ipset" > "$RUN/engine.conf" || fail "could not write the config"
+  echo "$strategy $mode $state" > "$RUN/info"
+
+  nohup sh "$RUN/root.sh" supervise "$state" </dev/null >"$RUN/log" 2>&1 &
+  pid=$!
+  i=0
+  while [ ! -e "$RUN/ready" ]; do
+    i=$((i + 1))
+    if ! kill -0 "$pid" 2>/dev/null || [ "$i" -gt 120 ]; then
+      tail -n 5 "$RUN/log" >&2
+      do_stop
+      fail "did not start"
+    fi
+    sleep 0.1
+  done
+}
+
+command=${1:-}
+[ "$#" -eq 0 ] || shift
+case "$command" in
+  start) do_start "$@" ;;
+  stop) do_stop ;;
+  supervise) supervise "$@" ;;
+  *) fail "usage: start|stop" ;;
+esac
