@@ -31,7 +31,8 @@ LAUNCH_AGENT="$HOME/Library/LaunchAgents/com.zapret-macos-easy.service.plist"
 LAUNCH_LABEL="com.zapret-macos-easy.service"
 HOSTS_MARK_BEGIN="# >>> zapret-macos-easy"
 HOSTS_MARK_END="# <<< zapret-macos-easy"
-PF_ANCHOR="zapret-macos-easy"
+# /etc/pf.conf evaluates only com.apple/* anchors, rules in any other are never used
+PF_ANCHOR="com.apple/zapret-macos-easy"
 
 FLOWSEAL_RAW="https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/refs/heads/main"
 ZAPRET_GIT="https://github.com/bol-van/zapret.git"
