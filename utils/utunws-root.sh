@@ -1,17 +1,23 @@
 #!/bin/sh
-# Root part of the utunws prototype. Called by utunws.sh through sudo.
+# Root part of utunws. Called by utunws.sh through sudo, and by launchd when installed.
 #   start ENGINE_DIR LISTS_DIR STRATEGY IPSET_MODE PF_STATE [YOUTUBE] [VIDEO]
 # VIDEO: "where=technique,..." for video servers, where is a host name or networks joined by +
 # YOUTUBE: take the YouTube technique from another strategy or from utunws-youtube.txt
-#   stop
-# Everything root runs or reads later is first copied to $RUN, which belongs to root.
-# Nothing is installed: after a reboot no trace is left.
+#   install (same arguments)   the same after every reboot, through a LaunchDaemon
+#   uninstall
+#   stop                       an installed service starts again after a reboot
+#   boot                       what the LaunchDaemon runs
+# Everything root runs or reads later is first copied to $RUN or $SERVICE, which belong to root.
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
 export PATH
 umask 022
 set -u
 
 RUN=/var/run/zapret-macos-easy-utunws
+SERVICE="/Library/Application Support/zapret-macos-easy-utunws"
+LABEL=com.zapret-macos-easy.utunws
+PLIST=/Library/LaunchDaemons/$LABEL.plist
+BOOT_LOG=/var/log/zapret-macos-easy-utunws.log
 ANCHOR=com.apple/zapret-macos-easy-utunws
 UTUN=utun77
 ENGINE_PID=
@@ -235,7 +241,8 @@ do_stop() {
   rm -rf "$RUN"
 }
 
-do_start() {
+# Fills $RUN. Same arguments as start.
+prepare() {
   [ "$#" -eq 5 ] || [ "$#" -eq 7 ] || fail "usage: start ENGINE_DIR LISTS_DIR STRATEGY IPSET_MODE PF_STATE [YOUTUBE VIDEO]"
   engine=$1 lists=$2 strategy=$3 mode=$4 state=$5 youtube=${6:-} video=${7:-}
   extra="$(dirname "$0")/utunws-youtube.txt"
@@ -252,6 +259,7 @@ do_start() {
   esac
   pfctl -sr 2>/dev/null | grep -Fq 'anchor "com.apple/*"' || fail "pf has no com.apple/* anchor (custom /etc/pf.conf?)"
 
+  unload_service
   do_stop
   mkdir "$RUN" "$RUN/lists" || fail "could not create $RUN"
   cp -R "$engine/bin" "$engine/lua" "$RUN/" &&
@@ -277,26 +285,114 @@ do_start() {
     fi
   fi
   echo "$strategy $mode $state${youtube:+ youtube=$youtube}${video:+ video=$video}" > "$RUN/info"
+}
 
-  nohup sh "$RUN/root.sh" supervise "$state" </dev/null >"$RUN/log" 2>&1 &
-  pid=$!
+wait_ready() {
   i=0
   while [ ! -e "$RUN/ready" ]; do
     i=$((i + 1))
-    if ! kill -0 "$pid" 2>/dev/null || [ "$i" -gt 120 ]; then
-      tail -n 5 "$RUN/log" >&2
-      do_stop
-      fail "did not start"
-    fi
+    [ "$i" -le 120 ] || return 1
+    [ -z "${1:-}" ] || kill -0 "$1" 2>/dev/null || return 1
     sleep 0.1
   done
+}
+
+do_start() {
+  prepare "$@"
+  nohup sh "$RUN/root.sh" supervise "$state" </dev/null >"$RUN/log" 2>&1 &
+  if ! wait_ready $!; then
+    tail -n 5 "$RUN/log" >&2
+    do_stop
+    fail "did not start"
+  fi
+}
+
+# --- service ---
+
+# launchd would start the engine again right after it is stopped
+unload_service() {
+  [ -z "${BOOT:-}" ] || return 0
+  launchctl bootout "system/$LABEL" >/dev/null 2>&1
+  return 0
+}
+
+do_uninstall() {
+  unload_service
+  do_stop
+  rm -f "$PLIST" "$BOOT_LOG"
+  rm -rf "$SERVICE"
+}
+
+do_install() {
+  prepare "$@"  # checks the arguments
+  do_stop
+  rm -rf "$SERVICE"
+  mkdir -p "$SERVICE/engine" "$SERVICE/lists" &&
+    cp -R "$1/bin" "$1/lua" "$1/strategies" "$1/ipset-none.txt" "$1/ipset-any.txt" "$SERVICE/engine/" &&
+    cp "$2"/*.txt "$SERVICE/lists/" &&
+    cp "$0" "$SERVICE/utunws-root.sh" &&
+    cp "$(dirname "$0")/utunws-youtube.txt" "$(dirname "$0")/utunws-window.lua" "$SERVICE/" &&
+    printf '%s\n' "$3" "$4" "$5" "${6:-}" "${7:-}" > "$SERVICE/args" &&
+    cat > "$PLIST" <<PLIST_END || { do_uninstall; fail "could not install the service"; }
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>$LABEL</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>$SERVICE/utunws-root.sh</string>
+    <string>boot</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+</dict>
+</plist>
+PLIST_END
+  chown -R root:wheel "$SERVICE" "$PLIST"
+  chmod -R u=rwX,go=rX "$SERVICE"
+  chmod 644 "$PLIST"
+  launchctl enable "system/$LABEL"
+  # Right after bootout launchd may refuse for a moment
+  i=0
+  until launchctl bootstrap system "$PLIST" 2>/dev/null; do
+    i=$((i + 1))
+    [ "$i" -lt 10 ] || { do_uninstall; fail "launchd did not accept the service"; }
+    sleep 0.5
+  done
+  if ! wait_ready; then
+    cat "$BOOT_LOG" "$RUN/log" 2>/dev/null | tail -n 5 >&2
+    do_uninstall
+    fail "the service did not start"
+  fi
+}
+
+do_boot() {
+  BOOT=1
+  exec 2>"$BOOT_LOG"
+  {
+    read -r strategy
+    read -r mode
+    read -r state
+    read -r youtube
+    read -r video
+  } < "$SERVICE/args" || fail "no saved arguments"
+  prepare "$SERVICE/engine" "$SERVICE/lists" "$strategy" "$mode" "$state" "$youtube" "$video"
+  exec sh "$RUN/root.sh" supervise "$state" </dev/null >"$RUN/log" 2>&1
 }
 
 command=${1:-}
 [ "$#" -eq 0 ] || shift
 case "$command" in
   start) do_start "$@" ;;
-  stop) do_stop ;;
+  stop) unload_service; do_stop ;;
+  install) do_install "$@" ;;
+  uninstall) do_uninstall ;;
+  boot) do_boot ;;
   supervise) supervise "$@" ;;
-  *) fail "usage: start|stop" ;;
+  *) fail "usage: start|stop|install|uninstall" ;;
 esac

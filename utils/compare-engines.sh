@@ -29,10 +29,13 @@ need_sudo
 
 WORK="$(mktemp -d)"
 started=0
+utunws_running && was_running=1 || was_running=0
 finish() {
   stop_test_tpws
   (( started == 0 )) || "$UTUNWS" stop >/dev/null || true
   rm -rf "$WORK"
+  # As it was before, with the saved strategy
+  (( was_running == 0 )) || "$UTUNWS" restart || true
 }
 trap finish EXIT
 trap 'exit 130' INT TERM

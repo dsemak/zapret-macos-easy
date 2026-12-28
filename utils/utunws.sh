@@ -1,6 +1,7 @@
 #!/bin/zsh
-# Prototype: zapret2 engine for macOS (pf -> utun -> utunws -> BPF) instead of tpws.
-# Handles UDP and fake packets, needs no proxy. Runs until "stop" or a reboot.
+# zapret2 engine for macOS (pf -> utun -> utunws -> BPF) instead of tpws.
+# Handles UDP and fake packets, needs no proxy. "start" lasts until "stop" or a reboot,
+# "install" also starts it at boot.
 emulate -L zsh
 setopt errexit pipefail
 
@@ -15,7 +16,6 @@ UTUNWS_GIT="https://github.com/bropines/zapret-mac-discord-youtube.git"
 UTUNWS_COMMIT="d2d1f9ca524848edfc624e7994199cc27f827d36"
 UTUNWS_SRC="$ZAPRET_ROOT/src/utunws"
 UTUNWS_DIR="$BIN_DIR/utunws"
-UTUNWS_RUN="/var/run/zapret-macos-easy-utunws"
 UTUNWS_IF="utun77"
 # Found by "youtube": technique for the site, "where=technique" for video servers
 YOUTUBE_FILE="$DATA_DIR/utunws-youtube"
@@ -87,7 +87,7 @@ proxy_is_on() {
 }
 
 start() {
-  local strategy="${1:-general}" mode="${2:-$IPSET_MODE}" state
+  local strategy="${1:-$UTUNWS_STRATEGY}" mode="${2:-$IPSET_MODE}" state
   local youtube="${3-$(cat "$YOUTUBE_FILE" 2>/dev/null)}" video="${4-$(cat "$VIDEO_FILE" 2>/dev/null)}"
   ensure_built
   if [[ ! -f "$UTUNWS_DIR/strategies/$strategy.conf.in" ]]; then
@@ -101,7 +101,8 @@ start() {
     root_part start "$UTUNWS_DIR" "$LISTS_DIR" "$strategy" "$mode" "$state" "$youtube" "$video" || return 1
     if check_intercept; then
       info "$(_ utunws_started "$strategy" "$mode")"
-      ! proxy_is_on || warn "$(_ utunws_proxy_on)"
+      pf_state="$state"
+      ! proxy_is_on || [[ -n "${UTUNWS_QUIET_PROXY:-}" ]] || warn "$(_ utunws_proxy_on)"
       return 0
     fi
   done
@@ -274,14 +275,33 @@ find_video() {
 
 # Look for techniques for YouTube pages and video, the rest stays with the given strategy.
 youtube() {
-  local strategy="${1:-general}" mode="${2:-$IPSET_MODE}" pf_state failed=0
+  local strategy="${1:-$UTUNWS_STRATEGY}" mode="${2:-$IPSET_MODE}" pf_state failed=0
   ensure_built
   start "$strategy" "$mode"
-  pf_state="$(awk '{print $3}' "$UTUNWS_RUN/info")"
   (( $(check_youtube) == 4 )) || find_page "$strategy" "$mode" || failed=1
   (( failed )) || find_video "$strategy" "$mode" "$(cat "$YOUTUBE_FILE" 2>/dev/null)" || failed=1
-  start "$strategy" "$mode"
+  restart_same "$strategy" "$mode"
   return $failed
+}
+
+# First a usual start, which checks that traffic really goes through the engine.
+install() {
+  local strategy="${1:-$UTUNWS_STRATEGY}" mode="${2:-$IPSET_MODE}" pf_state
+  start "$strategy" "$mode" || return 1
+  root_part install "$UTUNWS_DIR" "$LISTS_DIR" "$strategy" "$mode" "$pf_state" \
+    "$(cat "$YOUTUBE_FILE" 2>/dev/null)" "$(cat "$VIDEO_FILE" 2>/dev/null)" || return 1
+  info "$(_ utunws_installed)"
+}
+
+uninstall() {
+  need_sudo
+  root_part uninstall
+  info "$(_ utunws_removed)"
+}
+
+# An installed service keeps its own copy of the settings, so it has to be installed again.
+restart_same() {
+  if utunws_installed; then install "$@"; else start "$@"; fi
 }
 
 stop() {
@@ -291,7 +311,7 @@ stop() {
 }
 
 state() {
-  if [[ -e "$UTUNWS_RUN/ready" ]]; then
+  if utunws_running; then
     info "$(_ utunws_running "$(<"$UTUNWS_RUN/info")")"
   else
     print "$(_ utunws_not_running)"
@@ -301,10 +321,13 @@ state() {
 
 case "${1:-}" in
   build) build ;;
-  list) ensure_built; list ;;
+  list) ensure_built >&2; list ;;
   start) start "${@:2}" ;;
+  restart) restart_same "${@:2:2}" ;;
   youtube) youtube "${2:-}" "${3:-}" ;;
   stop) stop ;;
+  install) install "${@:2:2}" ;;
+  uninstall) uninstall ;;
   status) state ;;
   *) print "$(_ utunws_usage "$0")"; exit 1 ;;
 esac

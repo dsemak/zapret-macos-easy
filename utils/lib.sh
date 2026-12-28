@@ -29,6 +29,8 @@ SERVICE_ROOT_FILE="$DATA_DIR/zapret-root"
 SERVICE_BUNDLE="$DATA_DIR/bundle"
 LAUNCH_AGENT="$HOME/Library/LaunchAgents/com.zapret-macos-easy.service.plist"
 LAUNCH_LABEL="com.zapret-macos-easy.service"
+UTUNWS_RUN="/var/run/zapret-macos-easy-utunws"
+UTUNWS_PLIST="/Library/LaunchDaemons/com.zapret-macos-easy.utunws.plist"
 HOSTS_MARK_BEGIN="# >>> zapret-macos-easy"
 HOSTS_MARK_END="# <<< zapret-macos-easy"
 # /etc/pf.conf evaluates only com.apple/* anchors, rules in any other are never used
@@ -56,7 +58,9 @@ load_defaults() {
   PROXY_MODE=pac
   BLOCK_QUIC=1
   AUTO_UPDATE=1
+  ENGINE=tpws
   CURRENT_STRATEGY="general"
+  UTUNWS_STRATEGY="general"
   IPSET_MODE=none
   MAXCONN=4096
   LANGUAGE=""
@@ -72,7 +76,7 @@ load_file_kv() {
     val="${line#*=}"
     key="${key// /}"
     case "$key" in
-      SOCKS_PORT|PAC_HTTP_PORT|PROXY_MODE|BLOCK_QUIC|AUTO_UPDATE|CURRENT_STRATEGY|IPSET_MODE|MAXCONN|LANGUAGE)
+      SOCKS_PORT|PAC_HTTP_PORT|PROXY_MODE|BLOCK_QUIC|AUTO_UPDATE|ENGINE|CURRENT_STRATEGY|UTUNWS_STRATEGY|IPSET_MODE|MAXCONN|LANGUAGE)
         typeset -g "$key=$val"
         ;;
     esac
@@ -91,7 +95,9 @@ load_config() {
 save_state() {
   ensure_dirs
   cat > "$STATE_FILE" <<EOF
+ENGINE=$ENGINE
 CURRENT_STRATEGY=$CURRENT_STRATEGY
+UTUNWS_STRATEGY=$UTUNWS_STRATEGY
 PROXY_MODE=$PROXY_MODE
 BLOCK_QUIC=$BLOCK_QUIC
 AUTO_UPDATE=$AUTO_UPDATE
@@ -250,6 +256,10 @@ is_running() {
   pid="$(tpws_pid || true)"
   [[ -n "$pid" ]]
 }
+
+utunws_running() { [[ -e "$UTUNWS_RUN/ready" ]]; }
+
+utunws_installed() { [[ -f "$UTUNWS_PLIST" ]]; }
 
 stop_pac_server() {
   local pid
