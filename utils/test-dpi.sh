@@ -1,6 +1,7 @@
 #!/bin/zsh
 # TCP 16-20 KB test: the connection opens, then freezes after the first kilobytes.
 # Compares direct access with the current strategy.
+# "test-dpi.sh count" checks only direct access and prints "opened/total".
 # Host list: https://github.com/hyperion-cs/dpi-checkers (Apache-2.0)
 emulate -L zsh
 setopt errexit pipefail
@@ -9,7 +10,9 @@ setopt errexit pipefail
 source "$ZAPRET_ROOT/utils/lib.sh"
 load_config
 ensure_language
-ensure_tpws
+COUNT_ONLY=0
+[[ "${1:-}" != count ]] || COUNT_ONLY=1
+(( COUNT_ONLY )) || ensure_tpws
 
 SUITE_URL="https://hyperion-cs.github.io/dpi-checkers/ru/tcp-16-20/suite.v2.json"
 SUITE_MIRROR="https://raw.githubusercontent.com/hyperion-cs/dpi-checkers/main/ru/tcp-16-20/suite.v2.json"
@@ -19,11 +22,13 @@ WORK="$(mktemp -d)"
 trap 'stop_test_tpws; rm -rf "$WORK"' EXIT
 trap 'exit 130' INT TERM
 
-print
-title "$(_ dpi_title)"
-print "$(_ dpi_note)"
-print "$(_ strategy_label "$CURRENT_STRATEGY")"
-print
+if (( ! COUNT_ONLY )); then
+  print
+  title "$(_ dpi_title)"
+  print "$(_ dpi_note)"
+  print "$(_ strategy_label "$CURRENT_STRATEGY")"
+  print
+fi
 
 if ! curl -q -fsS --connect-timeout 5 --max-time 10 "$SUITE_URL" -o "$WORK/suite.json" 2>/dev/null \
   && ! curl -q -fsS --connect-timeout 5 --max-time 10 "$SUITE_MIRROR" -o "$WORK/suite.json" 2>/dev/null; then
@@ -74,6 +79,10 @@ run_all() {
 }
 
 run_all direct --noproxy '*'
+if (( COUNT_ONLY )); then
+  print "$(cat "$WORK"/direct.* | grep -c '^OK$' || true)/${#hosts}"
+  exit 0
+fi
 start_test_tpws "$CURRENT_STRATEGY" || { err "$(_ find_start_fail)"; exit 1; }
 run_all bypass --noproxy '' --socks5-hostname "127.0.0.1:$TEST_PORT"
 stop_test_tpws
