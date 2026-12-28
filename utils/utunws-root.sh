@@ -32,6 +32,23 @@ fi
 
 [ "$(id -u)" = 0 ] || fail "root is required"
 
+# With TSO the kernel hands pf one packet larger than MTU and leaves cutting to the network
+# card. Such a packet does not survive the way through utun: a browser-sized TLS hello
+# passes unprocessed. So TSO is off while the engine works.
+TSO_FILE=/var/run/zapret-macos-easy-tso
+tso_off() {
+  [ -e "$TSO_FILE" ] || sysctl -n net.inet.tcp.tso > "$TSO_FILE"
+  sysctl -w net.inet.tcp.tso=0 >/dev/null
+}
+tso_restore() {
+  [ -e "$TSO_FILE" ] || return 0
+  case "$(cat "$TSO_FILE")" in
+    0) ;;
+    *) sysctl -w net.inet.tcp.tso=1 >/dev/null ;;
+  esac
+  rm -f "$TSO_FILE"
+}
+
 clear_rules() { pfctl -a "$ANCHOR" -F all >/dev/null 2>&1; }
 
 stop_engine() {
@@ -58,6 +75,7 @@ cleanup() {
   trap - EXIT INT TERM HUP
   clear_rules
   stop_engine
+  tso_restore
   [ -z "$TOKEN" ] || pfctl -X "$TOKEN" >/dev/null 2>&1
   rm -f "$RUN/ready" "$RUN/engine.pid" "$RUN/supervisor.pid" "$RUN/pf.token"
 }
@@ -125,6 +143,7 @@ supervise() {
   TOKEN=$(pfctl -E 2>&1 | awk '/Token :/{print $3}')
   [ -n "$TOKEN" ] || fail "could not enable pf"
   echo "$TOKEN" > "$RUN/pf.token"
+  tso_off || fail "could not turn TSO off"
   while run_once; do
     clear_rules
     stop_engine
@@ -147,6 +166,7 @@ do_stop() {
   fi
   # Normally the supervisor has cleaned up; the rest is for when it was killed
   clear_rules
+  tso_restore
   pid=$(cat "$RUN/engine.pid" 2>/dev/null)
   [ -z "$pid" ] || kill -9 "$pid" 2>/dev/null
   token=$(cat "$RUN/pf.token" 2>/dev/null)
