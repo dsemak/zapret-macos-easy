@@ -17,7 +17,9 @@ UTUNWS_SRC="$ZAPRET_ROOT/src/utunws"
 UTUNWS_DIR="$BIN_DIR/utunws"
 UTUNWS_RUN="/var/run/zapret-macos-easy-utunws"
 UTUNWS_IF="utun77"
-YOUTUBE_FILE="$DATA_DIR/utunws-youtube"  # technique found by "youtube"
+# Found by "youtube": technique for the site, "where=technique" for video servers
+YOUTUBE_FILE="$DATA_DIR/utunws-youtube"
+VIDEO_FILE="$DATA_DIR/utunws-video"
 
 root_part() { sudo /bin/sh "$UTILS_DIR/utunws-root.sh" "$@"; }
 
@@ -86,7 +88,7 @@ proxy_is_on() {
 
 start() {
   local strategy="${1:-general}" mode="${2:-$IPSET_MODE}" state
-  local youtube="${3-$(cat "$YOUTUBE_FILE" 2>/dev/null)}"
+  local youtube="${3-$(cat "$YOUTUBE_FILE" 2>/dev/null)}" video="${4-$(cat "$VIDEO_FILE" 2>/dev/null)}"
   ensure_built
   if [[ ! -f "$UTUNWS_DIR/strategies/$strategy.conf.in" ]]; then
     err "$(_ utunws_unknown "$strategy")"
@@ -96,7 +98,7 @@ start() {
   ensure_user_lists
   need_sudo
   for state in keep no; do
-    root_part start "$UTUNWS_DIR" "$LISTS_DIR" "$strategy" "$mode" "$state" "$youtube" || return 1
+    root_part start "$UTUNWS_DIR" "$LISTS_DIR" "$strategy" "$mode" "$state" "$youtube" "$video" || return 1
     if check_intercept; then
       info "$(_ utunws_started "$strategy" "$mode")"
       ! proxy_is_on || warn "$(_ utunws_proxy_on)"
@@ -134,17 +136,51 @@ check_youtube() {
   print -r -- "${#passed}"
 }
 
-# Look for a YouTube technique, everything else stays with the given strategy.
-# Stops at the first one that passes twice in a row.
-youtube() {
-  local strategy="${1:-general}" mode="${2:-$IPSET_MODE}" name ok best="" best_ok=0
-  ensure_built
-  start "$strategy" "$mode" ""
+# Start without the checks that "start" does: for trying many techniques in a row.
+# Args: strategy, ipset mode, YouTube technique, video servers.
+restart() {
+  root_part start "$UTUNWS_DIR" "$LISTS_DIR" "$1" "$2" "$pf_state" "$3" "$4"
+}
+
+# Video comes from servers inside the provider network, a different one for everybody.
+# Prints "address host" of those that are alive (answer over QUIC).
+video_servers() {
+  local node host i work
+  work="$(mktemp -d)"
+  curl -q -4 -sL --noproxy '*' --max-time 10 -A 'Mozilla/5.0' 'https://www.youtube.com/watch?v=jNQXAC9IVRw' -o "$work/page" || true
+  for node in $(grep -oE 'rr?[0-9]+---sn-[a-z0-9-]+\.googlevideo\.com' "$work/page" | sed 's/^[^-]*---//' | sort -u | head -n 4); do
+    for i in {1..8}; do
+      host="rr$i---$node"
+      {
+        local ip="$(dig +short +time=2 +tries=1 "$host" A | tail -n 1)"
+        if [[ "$ip" == <->.<->.<->.<-> ]] && "$UTUNWS_DIR/net-probe" quic "$host" 2>/dev/null; then
+          print -r -- "$ip $host" > "$work/ok.$i.$node"
+        fi
+      } &
+    done
+  done
+  wait
+  cat "$work"/ok.*(N) /dev/null | sort -u -k1,1
+  rm -rf "$work"
+}
+
+# Prints the hosts that answer over TCP with a browser-sized TLS hello.
+video_alive() {
+  local host
+  for host in "$@"; do
+    { ! "$UTUNWS_DIR/net-probe" page "https://$host/generate_204" 2>/dev/null || print -r -- "$host" } &
+  done
+  wait
+}
+
+is_ws() { [[ "$1" == ws-* ]]; }
+
+find_page() {
+  local strategy="$1" mode="$2" name ok best="" best_ok=0
   title "$(_ utunws_yt_title)"
   for name in $(youtube_names); do
-    if ! root_part start "$UTUNWS_DIR" "$LISTS_DIR" "$strategy" "$mode" "$(awk '{print $3}' "$UTUNWS_RUN/info")" "$name"; then
-      continue
-    fi
+    ! is_ws "$name" || continue
+    restart "$strategy" "$mode" "$name" "" || continue
     ok="$(check_youtube)"
     printf '  %s/4  %s\n' "$ok" "$name"
     if (( ok > best_ok )); then
@@ -156,14 +192,84 @@ youtube() {
       break
     fi
   done
-  if [[ -z "$best" ]]; then
-    start "$strategy" "$mode" ""
-    err "$(_ utunws_yt_none)"
-    return 1
-  fi
-  [[ "$name" == "$best" ]] || start "$strategy" "$mode" "$best"
+  [[ -n "$best" ]] || { err "$(_ utunws_yt_none)"; return 1; }
   print -r -- "$best" > "$YOUTUBE_FILE"
   info "$(_ utunws_yt_found "$best" "$best_ok")"
+}
+
+# Every server has its own address, so each start tries as many techniques as there are
+# servers. Those that worked are then checked on all servers.
+find_video() {
+  local strategy="$1" mode="$2" page="$3" line name host spec ok best="" best_ok=0 all_ws
+  local -a servers hosts names winners batch
+  local -A by_host
+  local -a alive
+  title "$(_ utunws_video_title)"
+  restart "$strategy" "$mode" "$page" ""
+  servers=("${(@f)$(video_servers)}")
+  if [[ -z "${servers[1]}" ]]; then
+    err "$(_ utunws_video_servers)"
+    return 1
+  fi
+  hosts=("${servers[@]#* }")
+  alive=("${(@f)$(video_alive "${hosts[@]}")}")
+  if [[ -n "${alive[1]}" ]] && (( ${#alive} == ${#hosts} )); then
+    rm -f "$VIDEO_FILE"
+    info "$(_ utunws_video_fine "${#hosts}")"
+    return 0
+  fi
+
+  # Networks for "ws", which has to act before the host name is known
+  all_ws="$(print -l -- "${servers[@]}" | sed -E 's/\.[0-9]+ .*/.0\/24/' | sort -u | paste -sd+ -)"
+  names=("${(@f)$(youtube_names)}")
+  names=("${(@M)names:#ws-*}" "${(@)names:#ws-*}")
+  while (( ${#names} > 0 )); do
+    batch=()
+    by_host=()
+    for line in "${servers[@]}"; do
+      (( ${#names} > 0 )) || break
+      name="${names[1]}"
+      shift names
+      host="${line#* }"
+      by_host[$host]="$name"
+      is_ws "$name" && batch+=("${line%% *}=$name") || batch+=("$host=$name")
+    done
+    restart "$strategy" "$mode" "$page" "${(j:,:)batch}" || continue
+    for host in $(video_alive "${(@k)by_host}"); do
+      winners+=("${by_host[$host]}")
+    done
+  done
+
+  for name in "${winners[@]}"; do
+    is_ws "$name" && spec="$all_ws=$name" || spec="googlevideo.com=$name"
+    restart "$strategy" "$mode" "$page" "$spec" || continue
+    ok="$(video_alive "${hosts[@]}" | grep -c . || true)"
+    printf '  %s/%s  %s\n' "$ok" "${#hosts}" "$name"
+    if (( ok > best_ok )); then
+      best="$spec"
+      best_ok="$ok"
+    fi
+    (( ok < ${#hosts} )) || break
+  done
+  if [[ -z "$best" ]]; then
+    rm -f "$VIDEO_FILE"
+    err "$(_ utunws_video_none)"
+    return 1
+  fi
+  print -r -- "$best" > "$VIDEO_FILE"
+  info "$(_ utunws_video_found "${best#*=}" "$best_ok" "${#hosts}")"
+}
+
+# Look for techniques for YouTube pages and video, the rest stays with the given strategy.
+youtube() {
+  local strategy="${1:-general}" mode="${2:-$IPSET_MODE}" pf_state failed=0
+  ensure_built
+  start "$strategy" "$mode"
+  pf_state="$(awk '{print $3}' "$UTUNWS_RUN/info")"
+  (( $(check_youtube) == 4 )) || find_page "$strategy" "$mode" || failed=1
+  (( failed )) || find_video "$strategy" "$mode" "$(cat "$YOUTUBE_FILE" 2>/dev/null)" || failed=1
+  start "$strategy" "$mode"
+  return $failed
 }
 
 stop() {

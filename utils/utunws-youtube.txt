@@ -1,5 +1,11 @@
-# Extra techniques for YouTube, tried after those from the strategies.
+# Extra techniques for YouTube, besides those from the strategies.
 # name|engine actions separated by spaces
+# "ws" first: the server gets a TCP window of 1 byte during the handshake, so its answer
+# comes in tiny pieces. Only for video servers: works by address, not by name.
+ws-disorder|ws multidisorder:pos=1,midsld-1:ip_id=zero
+ws-disorder2|ws multidisorder:pos=1,sld+2,midsld+2,endhost-3:ip_id=zero
+ws-fake|ws fake:blob=zero4:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=5 multidisorder:pos=1,midsld:ip_id=zero
+ws-fake-ts|ws fake:blob=fake_default_tls:tls_mod=rnd,dupsid,sni=www.google.com:tcp_ts=-600000:ip_id=zero:repeats=6 fakedsplit:pos=1,sld+1,midsld+1:tcp_ts=-600000:seqovl=620:nofake4:ip_id=zero:repeats=5
 split|multisplit:pos=1,midsld:ip_id=zero
 split-host|multisplit:pos=1,host+2,midsld:ip_id=zero
 disorder|multidisorder:pos=1,midsld:ip_id=zero

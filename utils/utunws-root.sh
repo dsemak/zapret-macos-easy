@@ -1,6 +1,7 @@
 #!/bin/sh
 # Root part of the utunws prototype. Called by utunws.sh through sudo.
-#   start ENGINE_DIR LISTS_DIR STRATEGY IPSET_MODE PF_STATE [YOUTUBE]
+#   start ENGINE_DIR LISTS_DIR STRATEGY IPSET_MODE PF_STATE [YOUTUBE] [VIDEO]
+# VIDEO: "where=technique,..." for video servers, where is a host name or networks joined by +
 # YOUTUBE: take the YouTube technique from another strategy or from utunws-youtube.txt
 #   stop
 # Everything root runs or reads later is first copied to $RUN, which belongs to root.
@@ -24,9 +25,17 @@ youtube_actions() {
     awk '/^--name=Youtube$/{p=1; next} /^--new/{p=0} p && /^--(payload|lua-desync)=/' "$1/$3.conf.in"
   else
     awk -F'|' -v name="$3" '$1 == name {
-      print "--payload=tls_client_hello"
       n = split($2, a, " ")
-      for (i = 1; i <= n; i++) print "--lua-desync=" a[i]
+      first = 1
+      if (a[1] == "ws") {
+        print "--payload=all"
+        print "--lua-desync=wssize_compensate"
+        print "--lua-desync=wssize_known_scaling"
+        print "--lua-desync=wssize:wsize=1:scale=1"
+        first = 2
+      }
+      print "--payload=tls_client_hello"
+      for (i = first; i <= n; i++) print "--lua-desync=" a[i]
     }' "$2"
   fi
 }
@@ -42,6 +51,31 @@ replace_youtube() {
     /^--name=Youtube$/ { p = 1 }
     /^--new/ { if (p) while ((getline line < file) > 0) print line; p = 0 }
     !(p && /^--(payload|lua-desync)=/)'
+}
+
+# add_video STRATEGIES_DIR EXTRA_FILE LUA_DIR VIDEO TMP_FILE: config from stdin with
+# profiles for video servers before all others. Fails on an unknown technique.
+add_video() {
+  : > "$5"
+  for item in $(echo "$4" | tr ',' ' '); do
+    actions=$(youtube_actions "$1" "$2" "${item#*=}")
+    [ -n "$actions" ] || { echo "no such technique: ${item#*=}" >&2; return 1; }
+    echo "--name=Video"
+    echo "--filter-tcp=443"
+    case "${item%%=*}" in
+      *[!0-9./+]*) echo "--hostlist-domains=${item%%=*}" ;;
+      *) echo "--ipset-ip=$(echo "${item%%=*}" | tr '+' ',')" ;;
+    esac
+    printf '%s\n--new\n' "$actions"
+  done > "$5" || return 1
+  awk -v file="$5" -v lua="$3" '
+    /^--template/ && !init {
+      init = 1
+      print "--lua-init=@\"" lua "/wssize-compensate.lua\""
+      print "--lua-init=@\"" lua "/utunws-window.lua\""
+    }
+    /^--name=/ && !done { done = 1; while ((getline line < file) > 0) print line }
+    1'
 }
 
 # render TEMPLATE LUA_DIR LISTS_DIR IPSET_FILE: engine config on stdout, needs no root.
@@ -202,10 +236,12 @@ do_stop() {
 }
 
 do_start() {
-  [ "$#" -eq 5 ] || [ "$#" -eq 6 ] || fail "usage: start ENGINE_DIR LISTS_DIR STRATEGY IPSET_MODE PF_STATE [YOUTUBE]"
-  engine=$1 lists=$2 strategy=$3 mode=$4 state=$5 youtube=${6:-}
+  [ "$#" -eq 5 ] || [ "$#" -eq 7 ] || fail "usage: start ENGINE_DIR LISTS_DIR STRATEGY IPSET_MODE PF_STATE [YOUTUBE VIDEO]"
+  engine=$1 lists=$2 strategy=$3 mode=$4 state=$5 youtube=${6:-} video=${7:-}
+  extra="$(dirname "$0")/utunws-youtube.txt"
   case "$strategy" in *[!a-z0-9-]*|'') fail "bad strategy name" ;; esac
   case "$youtube" in *[!a-z0-9-]*) fail "bad YouTube technique name" ;; esac
+  case "$video" in *[!A-Za-z0-9.,=/+-]*) fail "bad list of video servers" ;; esac
   case "$state" in keep|no) ;; *) fail "bad pf state" ;; esac
   template="$engine/strategies/$strategy.conf.in"
   [ -f "$template" ] || fail "no such strategy: $strategy"
@@ -226,12 +262,21 @@ do_start() {
   chmod -R u=rwX,go=rX "$RUN"
   render "$template" "$RUN/lua" "$RUN/lists" "$ipset" > "$RUN/engine.conf" || fail "could not write the config"
   if [ -n "$youtube" ]; then
-    youtube_actions "$engine/strategies" "$(dirname "$0")/utunws-youtube.txt" "$youtube" > "$RUN/youtube.conf"
+    youtube_actions "$engine/strategies" "$extra" "$youtube" > "$RUN/youtube.conf"
     [ -s "$RUN/youtube.conf" ] || { rm -rf "$RUN"; fail "no such YouTube technique: $youtube"; }
     mv "$RUN/engine.conf" "$RUN/engine.base"
     replace_youtube "$RUN/youtube.conf" < "$RUN/engine.base" > "$RUN/engine.conf"
   fi
-  echo "$strategy $mode $state${youtube:+ youtube=$youtube}" > "$RUN/info"
+  if [ -n "$video" ]; then
+    cp "$(dirname "$0")/utunws-window.lua" "$RUN/lua/"
+    chmod 644 "$RUN/lua/utunws-window.lua"
+    mv "$RUN/engine.conf" "$RUN/engine.base"
+    if ! add_video "$engine/strategies" "$extra" "$RUN/lua" "$video" "$RUN/video.conf" < "$RUN/engine.base" > "$RUN/engine.conf"; then
+      rm -rf "$RUN"
+      exit 1
+    fi
+  fi
+  echo "$strategy $mode $state${youtube:+ youtube=$youtube}${video:+ video=$video}" > "$RUN/info"
 
   nohup sh "$RUN/root.sh" supervise "$state" </dev/null >"$RUN/log" 2>&1 &
   pid=$!

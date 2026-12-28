@@ -251,7 +251,7 @@ An experiment, not part of the menu yet. `tpws` is a proxy: it cannot send fake 
 ./utils/compare-engines.sh                # tpws against utunws on your network
 ./service.command stop                    # turn the proxy off before using utunws
 ./utils/utunws.sh start general           # strategies: ./utils/utunws.sh list
-./utils/utunws.sh youtube                 # if YouTube does not open: finds a separate technique for it
+./utils/utunws.sh youtube                 # if YouTube pages or videos do not open: finds separate techniques for them
 ./utils/utunws.sh stop
 ```
 

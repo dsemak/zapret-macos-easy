@@ -108,7 +108,7 @@ best_score="$direct_score"
 for name in "${names[@]}"; do
   started=1
   # "any": tpws is tested without lists, so take every address here as well
-  if ! "$UTUNWS" start "$name" any "" >/dev/null 2>"$WORK/err"; then
+  if ! "$UTUNWS" start "$name" any "" "" >/dev/null 2>"$WORK/err"; then
     row "utunws: $name" "" "" "" "" "$(tail -n 1 "$WORK/err")"
     continue
   fi
@@ -123,7 +123,7 @@ done
 
 print
 [[ -n "$best" ]] || { err "$(_ cmp_none)"; exit 1; }
-"$UTUNWS" start "$best" any "" >/dev/null
+"$UTUNWS" start "$best" any "" "" >/dev/null
 info "$(_ cmp_best "$best")"
 print "$(_ cmp_dpi "${dpi_direct:-?}" "$("$UTILS_DIR/test-dpi.sh" count || print '?')")"
 print
