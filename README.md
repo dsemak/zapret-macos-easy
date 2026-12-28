@@ -243,6 +243,22 @@ zapret2 is not officially supported on macOS.
 - Xcode Command Line Tools
 - admin rights for proxy, `/etc/hosts`, and PF
 
+## Prototype: utunws engine
+
+An experiment, not part of the menu yet. `tpws` is a proxy: it cannot send fake packets and does not handle UDP. `utunws` is the zapret2 engine with a macOS layer: PF routes outgoing traffic into a `utun` interface, the engine changes the packets and sends them out through BPF. It handles QUIC and Discord voice and needs no proxy.
+
+```bash
+./utils/compare-engines.sh                # tpws against utunws on your network
+./service.command stop                    # turn the proxy off before using utunws
+./utils/utunws.sh start general           # strategies: ./utils/utunws.sh list
+./utils/utunws.sh stop
+```
+
+- Built from source on first run, the commit is pinned. Needs `sudo`
+- IPv4 only; traffic that goes through a VPN interface is left alone
+- Not installed anywhere, stops after a reboot
+- Engine and strategies: [bropines/zapret-mac-discord-youtube](https://github.com/bropines/zapret-mac-discord-youtube) (MIT), based on [zapret2](https://github.com/bol-van/zapret2) and [Flowseal](https://github.com/Flowseal/zapret-mac-discord-youtube)
+
 ## License
 
 MIT. Domain lists from Flowseal; engine from bol-van/zapret.
