@@ -388,6 +388,8 @@ generate_pac() {
 function hostMatches(host, domain) {
   host = host.toLowerCase();
   domain = domain.toLowerCase();
+  // "^domain" in lists means exact match, without subdomains
+  if (domain.charAt(0) === "^") return host === domain.substring(1);
   if (host === domain) return true;
   if (host.length > domain.length && host.substring(host.length - domain.length - 1) === "." + domain) return true;
   return false;
