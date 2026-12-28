@@ -364,6 +364,37 @@ start_tpws() {
   info "$(_ tpws_started "$(tpws_pid)")"
 }
 
+# --- test instance ---
+
+# Separate tpws on a spare port: does not touch the running bypass, needs no sudo.
+# Tampers everything it gets, so lists do not affect the result.
+# Usage: start_test_tpws "strategy"; sets TEST_PORT and TEST_PID.
+start_test_tpws() {
+  local flags i
+  flags="$(strategy_flags "$1")" || return 1
+  TEST_PORT=$((SOCKS_PORT + 100))
+  while lsof -nP -iTCP:"$TEST_PORT" -sTCP:LISTEN >/dev/null 2>&1; do
+    TEST_PORT=$((TEST_PORT + 1))
+  done
+  "$BIN_DIR/tpws" --bind-addr=127.0.0.1 --port="$TEST_PORT" --socks --maxconn=512 \
+    ${=flags} >/dev/null 2>&1 &
+  TEST_PID=$!
+  for i in {1..30}; do
+    kill -0 "$TEST_PID" 2>/dev/null || return 1
+    lsof -nP -a -p "$TEST_PID" -iTCP:"$TEST_PORT" -sTCP:LISTEN >/dev/null 2>&1 && return 0
+    sleep 0.1
+  done
+  stop_test_tpws
+  return 1
+}
+
+stop_test_tpws() {
+  [[ -n "${TEST_PID:-}" ]] || return 0
+  kill "$TEST_PID" 2>/dev/null || true
+  wait "$TEST_PID" 2>/dev/null || true
+  TEST_PID=""
+}
+
 # --- PAC / proxy ---
 
 collect_domains() {

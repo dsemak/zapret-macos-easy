@@ -31,7 +31,7 @@ Or double-click `service.command` in Finder. For login autostart in one step, us
 
 4. On first launch, choose language **En** or **Ru** (saved for later runs).
 5. Choose **Start** (or run `general.command` directly).
-6. If YouTube/Discord still fail — try `general (ALT).command`, `general (ALT2).command`, and so on until a strategy works.
+6. If YouTube/Discord still fail — run **Find Working Strategy** from the menu, or try `general (ALT).command`, `general (ALT2).command`, and so on until a strategy works.
 7. When it works: `service.command` → **Install Service** (autostart at login).
 
 ---
@@ -177,6 +177,7 @@ If text/images fail to load with `PROXY_MODE=off` — either switch back to **pa
 - **Update IPSet / Hosts / Hostlists** — fresher files from Flowseal
 - **Rebuild tpws** — rebuild from `bol-van/zapret`
 - **Run Diagnostics / Tests** — checks and Discord cache cleanup
+- **Find Working Strategy** — tries every strategy on a spare port and suggests the best one
 
 From the terminal:
 
@@ -188,6 +189,7 @@ From the terminal:
 ./service.command remove
 ./service.command diagnostics
 ./service.command tests
+./service.command find
 ./service.command language
 ```
 
