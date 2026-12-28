@@ -744,6 +744,41 @@ update_hostlists() {
   info "$(_ hostlists_updated)"
 }
 
+# HTTPS targets from targets.txt into $targets ("name url"), number of checks into $total.
+TRIES=2  # per target, to notice strategies that work only sometimes
+load_https_targets() {
+  local file="$UTILS_DIR/targets.txt"
+  [[ -f "$file" ]] || { err "$(_ tests_no_targets "$file")"; return 1; }
+  targets=("${(@f)$(sed -n 's/^\([A-Za-z0-9_]*\) *= *"\(https:[^"]*\)".*/\1 \2/p' "$file")}")
+  total=$(( ${#targets} * TRIES ))
+}
+
+# Any HTTP code counts: the certificate is checked, so it came from the real site.
+# The page has to load fully, a freeze halfway is a failure too.
+# Args: name, url, curl options. Prints the name on failure.
+probe_target() {
+  local name="$1" url="$2"
+  shift 2
+  curl -q -s -o /dev/null --connect-timeout 3 --max-time 4 "$@" "$url" >/dev/null 2>&1 || print -r -- "$name"
+}
+
+# Sets $passed and $failed (names). Args: work directory, curl options.
+probe_targets() {
+  local work="$1" target i
+  local -a pids
+  shift
+  rm -f "$work"/probe.*(N)
+  for target in "${targets[@]}"; do
+    for (( i = 0; i < TRIES; i++ )); do
+      probe_target "${target%% *}" "${target#* }" "$@" > "$work/probe.${#pids}" &
+      pids+=($!)
+    done
+  done
+  wait "${pids[@]}" || true
+  passed=$(( total - $(cat "$work"/probe.* | wc -l) ))
+  failed="$(sort -u "$work"/probe.* | tr '\n' ' ')"
+}
+
 # --- launchd ---
 
 sync_service_bundle() {
