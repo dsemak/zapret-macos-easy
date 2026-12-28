@@ -173,6 +173,17 @@ video_alive() {
   wait
 }
 
+# Number of hosts that answer three times in a row: some techniques work only at first.
+video_score() {
+  local i
+  local -a left=("$@")
+  for i in {1..3}; do
+    left=(${(f)"$(video_alive "${left[@]}")"})
+    (( ${#left} > 0 )) || break
+  done
+  print -r -- "${#left}"
+}
+
 is_ws() { [[ "$1" == ws-* ]]; }
 
 find_page() {
@@ -243,7 +254,7 @@ find_video() {
   for name in "${winners[@]}"; do
     is_ws "$name" && spec="$all_ws=$name" || spec="googlevideo.com=$name"
     restart "$strategy" "$mode" "$page" "$spec" || continue
-    ok="$(video_alive "${hosts[@]}" | grep -c . || true)"
+    ok="$(video_score "${hosts[@]}")"
     printf '  %s/%s  %s\n' "$ok" "${#hosts}" "$name"
     if (( ok > best_ok )); then
       best="$spec"
@@ -251,10 +262,11 @@ find_video() {
     fi
     (( ok < ${#hosts} )) || break
   done
-  if [[ -z "$best" ]]; then
+  # Video goes over QUIC anyway, so a technique that helps few servers is not worth it
+  if (( best_ok * 2 < ${#hosts} )); then
     rm -f "$VIDEO_FILE"
-    err "$(_ utunws_video_none)"
-    return 1
+    warn "$(_ utunws_video_none)"
+    return 0
   fi
   print -r -- "$best" > "$VIDEO_FILE"
   info "$(_ utunws_video_found "${best#*=}" "$best_ok" "${#hosts}")"
