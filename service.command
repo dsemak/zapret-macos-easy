@@ -169,6 +169,7 @@ show_menu() {
   print "$(_ menu_diag)"
   print "$(_ menu_tests)"
   print "$(_ menu_find)"
+  print "$(_ menu_dpi)"
   print
   print "----------------------------------------------"
   print "$(_ menu_exit)"
@@ -197,6 +198,7 @@ dispatch() {
     16) "$UTILS_DIR/diagnostics.sh" ;;
     17) "$UTILS_DIR/tests.sh" ;;
     18) find_strategy ;;
+    19) "$UTILS_DIR/test-dpi.sh" ;;
     0) exit 0 ;;
     *) warn "$(_ invalid_choice)" ;;
   esac
@@ -235,6 +237,7 @@ cli() {
     diag|diagnostics) "$UTILS_DIR/diagnostics.sh" ;;
     test|tests) "$UTILS_DIR/tests.sh" ;;
     find) find_strategy ;;
+    dpi) "$UTILS_DIR/test-dpi.sh" ;;
     language|lang) choose_language_menu ;;
     run)
       CURRENT_STRATEGY="${1:-$CURRENT_STRATEGY}"

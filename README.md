@@ -178,6 +178,7 @@ If text/images fail to load with `PROXY_MODE=off` — either switch back to **pa
 - **Rebuild tpws** — rebuild from `bol-van/zapret`
 - **Run Diagnostics / Tests** — checks and Discord cache cleanup
 - **Find Working Strategy** — tries every strategy on a spare port and suggests the best one
+- **TCP 16-20 KB Freeze Test** — shows hosts where the provider lets the connection open and then freezes it. Host list: [dpi-checkers](https://github.com/hyperion-cs/dpi-checkers)
 
 From the terminal:
 
@@ -190,6 +191,7 @@ From the terminal:
 ./service.command diagnostics
 ./service.command tests
 ./service.command find
+./service.command dpi
 ./service.command language
 ```
 
