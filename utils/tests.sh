@@ -14,10 +14,10 @@ print
 title "$(_ tests_title)"
 if is_running; then
   info "$(_ tests_via_socks "$SOCKS_PORT")"
-  CURL_PROXY=(--socks5-hostname "127.0.0.1:${SOCKS_PORT}")
+  CURL_PROXY=(--noproxy '' --socks5-hostname "127.0.0.1:${SOCKS_PORT}")
 else
   warn "$(_ tests_direct)"
-  CURL_PROXY=()
+  CURL_PROXY=(--noproxy '*')
 fi
 print
 
@@ -26,9 +26,8 @@ fail=0
 
 run_http() {
   local name="$1" url="$2"
-  local code time_total
-  code="$(curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 8 --max-time 15 "${CURL_PROXY[@]}" -A 'Mozilla/5.0' "$url" 2>/dev/null || echo 000)"
-  if [[ "$code" == 2* || "$code" == 3* ]]; then
+  local code
+  if code="$(http_check "$url" "${CURL_PROXY[@]}")"; then
     print -r -- "  ${fg[green]}PASS${reset_color}  $name  $url  HTTP $code"
     pass=$((pass + 1))
   else

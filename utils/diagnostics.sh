@@ -82,14 +82,16 @@ if grep -q "$HOSTS_MARK_BEGIN" /etc/hosts 2>/dev/null; then
 else
   hint "$(_ diag_hosts_hint)"
 fi
+if grep -qiE '^[^#]*(youtube\.com|youtu\.be|googlevideo\.com)' /etc/hosts 2>/dev/null; then
+  hint "$(_ diag_hosts_youtube)"
+fi
 
 print
 title "$(_ diag_direct_title)"
 url=""
 code=""
 for url in https://www.youtube.com https://discord.com https://www.google.com; do
-  code="$(curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 6 --max-time 10 -A 'Mozilla/5.0' "$url" 2>/dev/null || echo 000)"
-  if [[ "$code" == 2* || "$code" == 3* ]]; then
+  if code="$(http_check "$url" --noproxy '*')"; then
     ok "$url → HTTP $code"
   else
     bad "$url → HTTP $code"
@@ -100,8 +102,7 @@ if is_running; then
   print
   title "$(_ diag_socks_title "$SOCKS_PORT")"
   for url in https://www.youtube.com https://discord.com https://i.ytimg.com; do
-    code="$(curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 8 --max-time 15 --socks5-hostname "127.0.0.1:${SOCKS_PORT}" -A 'Mozilla/5.0' "$url" 2>/dev/null || echo 000)"
-    if [[ "$code" == 2* || "$code" == 3* ]]; then
+    if code="$(http_check "$url" --noproxy '' --socks5-hostname "127.0.0.1:${SOCKS_PORT}")"; then
       ok "$url → HTTP $code"
     else
       bad "$url → HTTP $code"

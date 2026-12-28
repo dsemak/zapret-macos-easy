@@ -364,6 +364,21 @@ start_tpws() {
   info "$(_ tpws_started "$(tpws_pid)")"
 }
 
+# --- checks ---
+
+# Load a page, ignoring ~/.curlrc and proxy variables. Args: url, curl options.
+# Prints the HTTP code; fails if the page did not load fully (a 200 may still freeze halfway).
+http_check() {
+  local url="$1" code rc=0
+  shift
+  code="$(curl -q -s -o /dev/null -w '%{http_code}' --connect-timeout 8 --max-time 15 \
+    -A 'Mozilla/5.0' "$@" "$url" 2>/dev/null)" || rc=$?
+  code="${code:-000}"
+  (( rc == 0 )) || [[ "$code" == 000 ]] || code+=" $(_ check_partial)"
+  print -r -- "$code"
+  return $rc
+}
+
 # --- test instance ---
 
 # Separate tpws on a spare port: does not touch the running bypass, needs no sudo.
