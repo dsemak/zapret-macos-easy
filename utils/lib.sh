@@ -24,6 +24,9 @@ PAC_HTTP_PORT=9877
 PID_FILE="$DATA_DIR/tpws.pid"
 LOG_FILE="$DATA_DIR/tpws.log"
 IP_CACHE="$DATA_DIR/quic-ips.txt"
+SERVICE_LAUNCHER="$DATA_DIR/tpws-launch.sh"
+SERVICE_ROOT_FILE="$DATA_DIR/zapret-root"
+SERVICE_BUNDLE="$DATA_DIR/bundle"
 LAUNCH_AGENT="$HOME/Library/LaunchAgents/com.zapret-macos-easy.service.plist"
 LAUNCH_LABEL="com.zapret-macos-easy.service"
 HOSTS_MARK_BEGIN="# >>> zapret-macos-easy"
@@ -227,7 +230,18 @@ tpws_pid() {
       return 0
     fi
   fi
-  pgrep -f "$BIN_DIR/tpws" 2>/dev/null | head -n 1
+  local pid
+  pid="$(pgrep -f "$BIN_DIR/tpws" 2>/dev/null | head -n 1 || true)"
+  if [[ -n "$pid" ]]; then
+    print -r -- "$pid"
+    return 0
+  fi
+  pid="$(pgrep -f "$SERVICE_BUNDLE/bin/tpws" 2>/dev/null | head -n 1 || true)"
+  if [[ -n "$pid" ]]; then
+    print -r -- "$pid"
+    return 0
+  fi
+  pgrep -f '/zapret-macos-easy/.*/tpws' 2>/dev/null | head -n 1
 }
 
 is_running() {
@@ -346,7 +360,9 @@ stop_tpws() {
     kill -9 "$pid" 2>/dev/null || true
   fi
   pkill -9 -f "$BIN_DIR/tpws" 2>/dev/null || true
+  pkill -9 -f "$SERVICE_BUNDLE/bin/tpws" 2>/dev/null || true
   pkill -9 -f '/zapret-macos-easy/bin/tpws' 2>/dev/null || true
+  pkill -9 -f '/zapret-macos-easy/bundle/bin/tpws' 2>/dev/null || true
   rm -f "$PID_FILE"
   free_socks_port || true
 }
@@ -730,8 +746,46 @@ update_hostlists() {
 
 # --- launchd ---
 
+sync_service_bundle() {
+  ensure_dirs
+  ensure_user_lists
+  ensure_tpws
+  mkdir -p "$SERVICE_BUNDLE/bin" "$SERVICE_BUNDLE/utils" "$SERVICE_BUNDLE/lists"
+  cp -f "$BIN_DIR/tpws" "$SERVICE_BUNDLE/bin/tpws"
+  chmod +x "$SERVICE_BUNDLE/bin/tpws"
+  cp -f "$UTILS_DIR/lib.sh" "$UTILS_DIR/i18n.sh" "$UTILS_DIR/strategies.conf" \
+        "$UTILS_DIR/tpws-launch.sh" "$UTILS_DIR/pac-server.py" \
+        "$SERVICE_BUNDLE/utils/"
+  cp -f "$LISTS_DIR"/*.txt "$SERVICE_BUNDLE/lists/" 2>/dev/null || true
+  [[ -f "$CONFIG_FILE" ]] && cp -f "$CONFIG_FILE" "$SERVICE_BUNDLE/config.conf"
+  [[ -f "$VERSION_FILE" ]] && cp -f "$VERSION_FILE" "$SERVICE_BUNDLE/VERSION"
+  print -r -- "$SERVICE_BUNDLE" > "$SERVICE_ROOT_FILE"
+}
+
+write_service_launcher() {
+  # LaunchAgent argv + sourced files must stay under Application Support (ASCII, TCC-safe).
+  ensure_dirs
+  sync_service_bundle
+  cat > "$SERVICE_LAUNCHER" <<'EOF'
+#!/bin/zsh
+# ASCII-path LaunchAgent entry; runs the Application Support bundle (not ~/Documents).
+emulate -L zsh
+setopt errexit pipefail
+export LANG="${LANG:-en_US.UTF-8}"
+export LC_ALL="${LC_ALL:-en_US.UTF-8}"
+ROOT_FILE="${0:A:h}/zapret-root"
+[[ -f "$ROOT_FILE" ]] || { print -u2 "zapret-root missing: $ROOT_FILE"; exit 1; }
+export ZAPRET_ROOT="$(<"$ROOT_FILE")"
+ZAPRET_ROOT="${ZAPRET_ROOT%%$'\n'}"
+[[ -n "$ZAPRET_ROOT" && -d "$ZAPRET_ROOT" ]] || { print -u2 "invalid ZAPRET_ROOT: $ZAPRET_ROOT"; exit 1; }
+source "$ZAPRET_ROOT/utils/tpws-launch.sh"
+EOF
+  chmod +x "$SERVICE_LAUNCHER"
+}
+
 write_launch_agent() {
   ensure_dirs
+  write_service_launcher
   mkdir -p "$HOME/Library/LaunchAgents"
   cat > "$LAUNCH_AGENT" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -743,14 +797,21 @@ write_launch_agent() {
   <key>ProgramArguments</key>
   <array>
     <string>/bin/zsh</string>
-    <string>${UTILS_DIR}/tpws-launch.sh</string>
+    <string>${SERVICE_LAUNCHER}</string>
   </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>LANG</key>
+    <string>en_US.UTF-8</string>
+    <key>LC_ALL</key>
+    <string>en_US.UTF-8</string>
+  </dict>
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
   <true/>
   <key>WorkingDirectory</key>
-  <string>${ZAPRET_ROOT}</string>
+  <string>${DATA_DIR}</string>
   <key>StandardOutPath</key>
   <string>${LOG_FILE}</string>
   <key>StandardErrorPath</key>
@@ -784,7 +845,8 @@ install_service() {
 
 remove_service() {
   launchctl bootout "gui/$(id -u)/$LAUNCH_LABEL" >/dev/null 2>&1 || true
-  rm -f "$LAUNCH_AGENT"
+  rm -f "$LAUNCH_AGENT" "$SERVICE_LAUNCHER" "$SERVICE_ROOT_FILE"
+  rm -rf "$SERVICE_BUNDLE"
   stop_tpws
   stop_pac_server
   apply_proxy off
@@ -806,8 +868,10 @@ do_start() {
     info "$(_ launchagent_restart "$strategy")"
     stop_tpws
     free_socks_port || return 1
-    launchctl kickstart -k "gui/$(id -u)/$LAUNCH_LABEL" >/dev/null 2>&1 || \
-      launchctl bootstrap "gui/$(id -u)" "$LAUNCH_AGENT"
+    write_launch_agent
+    launchctl bootout "gui/$(id -u)/$LAUNCH_LABEL" >/dev/null 2>&1 || true
+    launchctl bootstrap "gui/$(id -u)" "$LAUNCH_AGENT" >/dev/null 2>&1 || true
+    launchctl kickstart -k "gui/$(id -u)/$LAUNCH_LABEL" >/dev/null 2>&1 || true
     sleep 0.4
     if ! is_running; then
       err "$(_ service_tpws_fail "$LOG_FILE")"

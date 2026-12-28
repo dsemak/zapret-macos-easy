@@ -3,7 +3,10 @@
 emulate -L zsh
 setopt errexit pipefail
 
-ZAPRET_ROOT="${0:A:h:h}"
+# Allow an ASCII-path LaunchAgent wrapper to inject ZAPRET_ROOT (Cyrillic project paths).
+if [[ -z "${ZAPRET_ROOT:-}" ]]; then
+  ZAPRET_ROOT="${0:A:h:h}"
+fi
 source "$ZAPRET_ROOT/utils/lib.sh"
 load_config
 ensure_user_lists
