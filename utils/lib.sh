@@ -118,7 +118,7 @@ need_sudo() {
     return 0
   fi
   print -r -- "$(_ need_admin)"
-  sudo -v
+  sudo -v || return 1
 }
 
 have_cmd() { command -v "$1" >/dev/null 2>&1; }
@@ -265,6 +265,73 @@ start_pac_server() {
   fi
 }
 
+port_listener() {
+  # "command pid" holding SOCKS_PORT, or empty.
+  lsof -nP -iTCP:"$SOCKS_PORT" -sTCP:LISTEN 2>/dev/null | awk 'NR==2 {print $1, $2; exit}'
+}
+
+stop_legacy_zapret() {
+  # Older sibling project "zapret-macos" uses the same default SOCKS/PAC ports.
+  local touched=0
+  if pgrep -f '/zapret-macos/bin/tpws' >/dev/null 2>&1 \
+    || pgrep -f '/zapret-macos/utils/pac-server.py' >/dev/null 2>&1; then
+    info "$(_ stopping_legacy_zapret)"
+    pkill -TERM -f '/zapret-macos/bin/tpws' 2>/dev/null || true
+    pkill -TERM -f '/zapret-macos/utils/pac-server.py' 2>/dev/null || true
+    sleep 0.2
+    pkill -9 -f '/zapret-macos/bin/tpws' 2>/dev/null || true
+    pkill -9 -f '/zapret-macos/utils/pac-server.py' 2>/dev/null || true
+    rm -f "${HOME}/Library/Application Support/zapret-macos/tpws.pid" \
+          "${HOME}/Library/Application Support/zapret-macos/pac-server.pid" 2>/dev/null || true
+    touched=1
+  fi
+
+  local legacy_label="com.zapret-macos.service"
+  if launchctl print "gui/$(id -u)/$legacy_label" >/dev/null 2>&1; then
+    info "$(_ unloading_legacy_agent "$legacy_label")"
+    launchctl bootout "gui/$(id -u)/$legacy_label" >/dev/null 2>&1 || true
+    rm -f "$HOME/Library/LaunchAgents/${legacy_label}.plist" 2>/dev/null || true
+    touched=1
+  fi
+
+  [[ "$touched" -eq 1 ]]
+}
+
+free_socks_port() {
+  # Stop our process, legacy zapret-macos, then any leftover tpws on SOCKS_PORT.
+  stop_legacy_zapret || true
+
+  local pid cmd
+  local -a pids
+  pids=("${(@f)$(lsof -nP -iTCP:"$SOCKS_PORT" -sTCP:LISTEN -t 2>/dev/null || true)}")
+  for pid in "${pids[@]}"; do
+    [[ -n "$pid" ]] || continue
+    cmd="$(ps -p "$pid" -o comm= 2>/dev/null || true)"
+    cmd="${cmd##*/}"
+    if [[ "$cmd" == "tpws" ]]; then
+      info "$(_ stopping_port_tpws "$SOCKS_PORT" "$pid")"
+      kill "$pid" 2>/dev/null || true
+      sleep 0.1
+      kill -9 "$pid" 2>/dev/null || true
+    fi
+  done
+
+  local i
+  for i in {1..30}; do
+    if ! lsof -nP -iTCP:"$SOCKS_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 0.1
+  done
+
+  local holder
+  holder="$(port_listener || true)"
+  if [[ -n "$holder" ]]; then
+    err "$(_ port_in_use "$SOCKS_PORT" "$holder")"
+    return 1
+  fi
+}
+
 stop_tpws() {
   local pid
   pid="$(tpws_pid || true)"
@@ -281,13 +348,7 @@ stop_tpws() {
   pkill -9 -f "$BIN_DIR/tpws" 2>/dev/null || true
   pkill -9 -f '/zapret-macos-easy/bin/tpws' 2>/dev/null || true
   rm -f "$PID_FILE"
-  local i
-  for i in {1..30}; do
-    if ! lsof -nP -iTCP:"$SOCKS_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
-      break
-    fi
-    sleep 0.1
-  done
+  free_socks_port || true
 }
 
 # Fills $reply with tpws profiles for the given strategy flags.
@@ -323,6 +384,7 @@ start_tpws() {
   ensure_user_lists
   ensure_tpws
   stop_tpws
+  free_socks_port || return 1
 
   local flags
   flags="$(strategy_flags "$strategy")" || return 1
@@ -704,11 +766,17 @@ install_service() {
   save_state
   ensure_tpws
   stop_tpws
+  free_socks_port || return 1
   write_launch_agent
   launchctl bootout "gui/$(id -u)/$LAUNCH_LABEL" >/dev/null 2>&1 || true
   launchctl bootstrap "gui/$(id -u)" "$LAUNCH_AGENT"
   launchctl enable "gui/$(id -u)/$LAUNCH_LABEL" >/dev/null 2>&1 || true
   launchctl kickstart -k "gui/$(id -u)/$LAUNCH_LABEL" >/dev/null 2>&1 || true
+  sleep 0.4
+  if ! is_running; then
+    err "$(_ service_tpws_fail "$LOG_FILE")"
+    return 1
+  fi
   apply_proxy "$PROXY_MODE"
   [[ "$BLOCK_QUIC" = "1" ]] && quic_enable || true
   info "$(_ service_installed "$LAUNCH_LABEL" "$strategy")"
@@ -737,6 +805,7 @@ do_start() {
   if service_loaded; then
     info "$(_ launchagent_restart "$strategy")"
     stop_tpws
+    free_socks_port || return 1
     launchctl kickstart -k "gui/$(id -u)/$LAUNCH_LABEL" >/dev/null 2>&1 || \
       launchctl bootstrap "gui/$(id -u)" "$LAUNCH_AGENT"
     sleep 0.4
