@@ -597,6 +597,14 @@ apply_proxy() {
   esac
 }
 
+# Turn the proxy off but remember the chosen mode for the next start.
+proxy_off() {
+  local mode="$PROXY_MODE"
+  apply_proxy off
+  PROXY_MODE="$mode"
+  save_state
+}
+
 # --- QUIC via PF ---
 
 resolve_quic_ips() {
@@ -884,7 +892,7 @@ remove_service() {
   rm -rf "$SERVICE_BUNDLE"
   stop_tpws
   stop_pac_server
-  apply_proxy off
+  proxy_off
   quic_disable
   info "$(_ service_removed)"
 }
@@ -926,7 +934,7 @@ do_stop() {
   fi
   stop_tpws
   stop_pac_server
-  apply_proxy off
+  proxy_off
   quic_disable
   info "$(_ stopped)"
 }
